@@ -58,6 +58,11 @@ pub struct MemRef<'a> {
 }
 
 impl MemOwn {
+    /// Copy encoded bytes into a new device allocation.
+    pub fn from_u8_slice(values: &[u8], dialect: GpuDialect) -> Result<Self, MemError> {
+        Self::from_bytes(values, dialect)
+    }
+
     /// Copy a slice into a new device allocation.
     pub fn from_u64_slice(values: &[u64], dialect: GpuDialect) -> Result<Self, MemError> {
         Self::from_bytes(slice_as_bytes(values), dialect)
@@ -106,6 +111,11 @@ impl MemOwn {
         Ok(unsafe { Self::from_raw_parts_with_gpu(data, byte_len, gpu) })
     }
 
+    pub fn to_u8_vec(&self) -> Vec<u8> {
+        self.try_to_u8_vec()
+            .expect("failed to read memory as u8 values")
+    }
+
     pub fn to_u16_vec(&self) -> Vec<u16> {
         self.try_to_u16_vec()
             .expect("failed to read memory as u16 values")
@@ -119,6 +129,11 @@ impl MemOwn {
     pub fn to_u64_vec(&self) -> Vec<u64> {
         self.try_to_u64_vec()
             .expect("failed to read memory as u64 values")
+    }
+
+    /// Read the encoded bytes without numerical conversion.
+    pub fn try_to_u8_vec(&self) -> Result<Vec<u8>, MemError> {
+        self.try_to_vec()
     }
 
     /// Read this buffer into host memory, reporting copy and element-size errors.

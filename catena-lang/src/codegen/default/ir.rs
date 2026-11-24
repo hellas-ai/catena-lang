@@ -90,6 +90,7 @@ impl Function {
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(super) struct Modules {
+    pub(super) fp8: bool,
     pub(super) bf16: bool,
     pub(super) bf16_dot: bool,
     pub(super) wmma: bool,

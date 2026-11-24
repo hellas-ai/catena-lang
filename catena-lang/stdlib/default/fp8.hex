@@ -1,0 +1,109 @@
+# CUDA E4M3 storage. Arithmetic requires explicit conversion to BF16/F32.
+(theory type nat {
+ (arr fp8.e4m3 : 0 -> 1)
+})
+(theory program type {
+ # Size evidence for shared-slot layouts without a Numeric instance.
+ (arr fp8.e4m3.size : 1 -> ({({fp8.e4m3} stdlib.numeric.sort.size_of) u32} :))
+ # Narrowing is round-to-nearest-even with finite saturation.
+ (arr f32.to-fp8.e4m3 : (f32 val) -> (fp8.e4m3 val))
+ (arr fp8.e4m3.to-f32 : (fp8.e4m3 val) -> (f32 val))
+ (arr bf16.to-fp8.e4m3 : (bf16 val) -> (fp8.e4m3 val))
+ (arr fp8.e4m3.to-bf16 : (fp8.e4m3 val) -> (bf16 val))
+
+(arr stdlib.gpu.memory.memoryelement.fp8.e4m3
+    : ([] {})
+    -> ([] {(({fp8.e4m3} stdlib.gpu.memory.prop.MemoryElement) |-)})
+  )
+(arr stdlib.gpu.memory.mem_cast_own_fp8.e4m3
+    : ([] {(({cap.own} mem) val)})
+    -> (
+      []
+      {
+        (
+          {
+            ({[ . count__s1265] u64} :)
+            (
+              {
+                ({[ . global__s1266] ({[ . count__s1265] fp8.e4m3} stdlib.gpu.memory.type.Global)} :)
+                (
+                  {
+                    (
+                      ({[ . count__s1265] fp8.e4m3 [ . global__s1266]} stdlib.gpu.memory.prop.Allocation)
+                      |-
+                    )
+                    (
+                      ({[ . count__s1265] fp8.e4m3 [ . global__s1266]} stdlib.gpu.memory.prop.Readable)
+                      |-
+                    )
+                  }
+                  *
+                )
+              }
+              *
+            )
+          }
+          *
+        )
+      }
+    )
+  )
+(arr stdlib.gpu.memory.mem_cast_ref_fp8.e4m3
+    : ([] {(({cap.ref} mem) val)})
+    -> (
+      []
+      {
+        (
+          {
+            ({[ . count__s1259] u64} :)
+            (
+              {
+                ({[ . global__s1260] ({[ . count__s1259] fp8.e4m3} stdlib.gpu.memory.type.Global)} :)
+                (({[ . count__s1259] fp8.e4m3 [ . global__s1260]} stdlib.gpu.memory.prop.Readable) |-)
+              }
+              *
+            )
+          }
+          *
+        )
+      }
+    )
+  )
+(arr stdlib.gpu.memory.global_own_fp8.e4m3
+    : ([count__s1028 global__s1029 . ] {(({cap.own} mem) val) ({[ . count__s1028] u64} :)})
+    -> (
+      [count__s1028 global__s1029 . ]
+      {
+        ({[ . global__s1029] ({[ . count__s1028] fp8.e4m3} stdlib.gpu.memory.type.Global)} :)
+        (({[ . count__s1028] fp8.e4m3 [ . global__s1029]} stdlib.gpu.memory.prop.Allocation) |-)
+        (
+          (
+            {({[ . count__s1028] fp8.e4m3} stdlib.gpu.memory.type.Global) [ . global__s1029]}
+            stdlib.gpu.memory.prop.Available
+          )
+          |-
+        )
+      }
+    )
+  )
+(arr stdlib.gpu.memory.global_ref_fp8.e4m3
+    : ([count__s1024 global__s1025 . ] {(({cap.ref} mem) val) ({[ . count__s1024] u64} :)})
+    -> (
+      [count__s1024 global__s1025 . ]
+      {
+        ({[ . global__s1025] ({[ . count__s1024] fp8.e4m3} stdlib.gpu.memory.type.Global)} :)
+        (({[ . count__s1024] fp8.e4m3 [ . global__s1025]} stdlib.gpu.memory.prop.Readable) |-)
+      }
+    )
+  )
+(arr stdlib.gpu.memory.global_fp8.e4m3_to_mem
+    : (
+      [count__s1032 memory__s1033 . ]
+      {
+        ({[ . memory__s1033] ({[ . count__s1032] fp8.e4m3} stdlib.gpu.memory.type.Global)} :)
+        (({[ . count__s1032] fp8.e4m3 [ . memory__s1033]} stdlib.gpu.memory.prop.Allocation) |-)
+      }
+    )
+    -> ([count__s1032 memory__s1033 . ] {(({cap.own} mem) val)})
+  )
+})

@@ -151,6 +151,9 @@ fn validate_fragment(
     place: Place,
     variable: &Variable,
 ) -> Result<(), CodegenError> {
+    if variable.ty.uses_fp8() && !modules.fp8 {
+        return Err(error(function, "E4M3 requires FP8 module support"));
+    }
     if variable.ty.uses_mma() && (place != Place::Device || !modules.bf16 || !modules.nvidia_mma) {
         return Err(error(
             function,

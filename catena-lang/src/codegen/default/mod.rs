@@ -4,6 +4,7 @@
 //! and rendering are private to this module and its descendants.
 
 mod bf16_support;
+mod fp8_support;
 mod gpu;
 mod ir;
 mod lower;
@@ -261,6 +262,12 @@ fn render_runtime_module(
     dialect: GpuDialect,
 ) -> Result<RuntimeModule, CodegenError> {
     validate::validate(modules)?;
+    if modules.fp8 && dialect != GpuDialect::Cuda {
+        return Err(invalid(
+            "fp8.e4m3",
+            "E4M3 requires CUDA; HIP is unsupported",
+        ));
+    }
     if modules.nvidia_mma && dialect != GpuDialect::Cuda {
         return Err(invalid(
             "mma.m16n8k16",

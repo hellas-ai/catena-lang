@@ -9,6 +9,7 @@ pub(super) enum CType {
     U32,
     U64,
     F32,
+    Fp8E4m3,
     Bf16,
     Bf16x2,
     WmmaBf16x16,
@@ -62,6 +63,7 @@ pub(super) fn concrete(ty: &Obj) -> Result<CType, CodegenError> {
         ("u32", []) => CType::U32,
         ("u64", []) => CType::U64,
         ("f32", []) => CType::F32,
+        ("fp8.e4m3", []) => CType::Fp8E4m3,
         ("bf16", []) => CType::Bf16,
         ("bf16x2", []) => CType::Bf16x2,
         ("wmma.bf16x16", []) => CType::WmmaBf16x16,
@@ -108,6 +110,13 @@ fn layout_len(ty: &Obj) -> Result<usize, CodegenError> {
 }
 
 impl CType {
+    pub(super) fn uses_fp8(&self) -> bool {
+        match self {
+            Self::Fp8E4m3 => true,
+            Self::Global(element) | Self::Shared(element) => element.uses_fp8(),
+            _ => false,
+        }
+    }
     pub(super) fn uses_mma(&self) -> bool {
         match self {
             Self::MmaBf16A | Self::MmaBf16B | Self::MmaF32Acc => true,
@@ -131,6 +140,7 @@ impl CType {
             Self::U32 => "uint32_t".into(),
             Self::U64 => "uint64_t".into(),
             Self::F32 => "float".into(),
+            Self::Fp8E4m3 => "catena_fp8_e4m3_t".into(),
             Self::Bf16 => "catena_bf16_t".into(),
             Self::Bf16x2 => "catena_bf16x2_t".into(),
             Self::WmmaBf16x16 => "catena_wmma_bf16x16_t".into(),

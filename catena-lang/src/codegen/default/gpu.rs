@@ -18,6 +18,9 @@ pub(super) fn render(modules: &Modules, dialect: GpuDialect) -> String {
             modules.wmma,
         ));
     }
+    if modules.fp8 {
+        out.push_str(&super::fp8_support::render(modules.bf16));
+    }
     if modules.nvidia_mma {
         out.push_str(super::nvidia_mma::SUPPORT);
     }

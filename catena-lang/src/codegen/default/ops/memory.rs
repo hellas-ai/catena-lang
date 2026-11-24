@@ -25,7 +25,9 @@ pub(super) fn lower(
             | "memoryelement.f32"
             | "memoryelement.bf16"
             | "memoryelement.bf16x2"
+            | "memoryelement.fp8.e4m3"
     ) {
+        l.modules.fp8 |= name == "memoryelement.fp8.e4m3";
         return outputs.iter().map(|ty| l.erased(ty)).collect();
     }
     if name == "free" {
@@ -49,11 +51,15 @@ pub(super) fn lower(
             | "mem_cast_ref_bf16"
             | "mem_cast_own_bf16x2"
             | "mem_cast_ref_bf16x2"
+            | "mem_cast_own_fp8.e4m3"
+            | "mem_cast_ref_fp8.e4m3"
     ) {
         let [memory] = values.as_slice() else {
             return Err(invalid(op, "mem_cast requires one memory operand"));
         };
-        let element = if name.ends_with("bf16x2") {
+        let element = if name.ends_with("fp8.e4m3") {
+            "catena_fp8_e4m3_t"
+        } else if name.ends_with("bf16x2") {
             "catena_bf16x2_t"
         } else if name.ends_with("bf16") {
             "catena_bf16_t"
@@ -154,9 +160,18 @@ pub(super) fn lower(
             format!("catena_allocate({bytes})")
         }
         (
-            "global_own_u32" | "global_own_u64" | "global_own_f32" | "global_ref_u32"
-            | "global_ref_u64" | "global_ref_f32" | "global_own_bf16" | "global_ref_bf16"
-            | "global_own_bf16x2" | "global_ref_bf16x2",
+            "global_own_u32"
+            | "global_own_u64"
+            | "global_own_f32"
+            | "global_ref_u32"
+            | "global_ref_u64"
+            | "global_ref_f32"
+            | "global_own_bf16"
+            | "global_ref_bf16"
+            | "global_own_bf16x2"
+            | "global_ref_bf16x2"
+            | "global_own_fp8.e4m3"
+            | "global_ref_fp8.e4m3",
             [mem, count],
         ) => {
             let Some(CType::Global(element)) = runtime(&ty)? else {
@@ -172,7 +187,8 @@ pub(super) fn lower(
             | "global_u64_to_mem"
             | "global_f32_to_mem"
             | "global_bf16_to_mem"
-            | "global_bf16x2_to_mem",
+            | "global_bf16x2_to_mem"
+            | "global_fp8.e4m3_to_mem",
             [mem],
         ) => {
             format!("catena_mem_own_t{{{mem}.data,{mem}.bytes}}")

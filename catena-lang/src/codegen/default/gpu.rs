@@ -23,6 +23,9 @@ pub(super) fn render(modules: &Modules, dialect: GpuDialect) -> String {
     }
     if modules.nvidia_mma {
         out.push_str(super::nvidia_mma::SUPPORT);
+        if modules.nvidia_fp8_mma {
+            out.push_str(super::nvidia_mma::FP8_SUPPORT);
+        }
     }
     for (kernel, functions) in [(true, &modules.kernels), (false, &modules.functions)] {
         for f in functions.values() {
@@ -84,9 +87,14 @@ fn render_body(
             } => {
                 writeln!(
                     out,
-                    "{indent}{} {} = catena_mma_bf16_f32({},{},{});",
+                    "{indent}{} {} = {}({},{},{});",
                     result.ty.c_name(),
                     result.name,
+                    if a.ty == CType::MmaFp8A {
+                        "catena_mma_fp8_f32"
+                    } else {
+                        "catena_mma_bf16_f32"
+                    },
                     a.name,
                     b.name,
                     accumulator.name

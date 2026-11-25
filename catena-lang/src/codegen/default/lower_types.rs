@@ -14,6 +14,9 @@ pub(super) enum CType {
     Bf16x2,
     WmmaBf16x16,
     WmmaF32x8,
+    Fp8E4m3x4,
+    MmaFp8A,
+    MmaFp8B,
     MmaBf16A,
     MmaBf16B,
     MmaF32Acc,
@@ -64,6 +67,9 @@ pub(super) fn concrete(ty: &Obj) -> Result<CType, CodegenError> {
         ("u64", []) => CType::U64,
         ("f32", []) => CType::F32,
         ("fp8.e4m3", []) => CType::Fp8E4m3,
+        ("fp8.e4m3x4", []) => CType::Fp8E4m3x4,
+        ("mma.m16n8k32.e4m3.a", []) => CType::MmaFp8A,
+        ("mma.m16n8k32.e4m3.b", []) => CType::MmaFp8B,
         ("bf16", []) => CType::Bf16,
         ("bf16x2", []) => CType::Bf16x2,
         ("wmma.bf16x16", []) => CType::WmmaBf16x16,
@@ -112,14 +118,16 @@ fn layout_len(ty: &Obj) -> Result<usize, CodegenError> {
 impl CType {
     pub(super) fn uses_fp8(&self) -> bool {
         match self {
-            Self::Fp8E4m3 => true,
+            Self::Fp8E4m3 | Self::Fp8E4m3x4 | Self::MmaFp8A | Self::MmaFp8B => true,
             Self::Global(element) | Self::Shared(element) => element.uses_fp8(),
             _ => false,
         }
     }
     pub(super) fn uses_mma(&self) -> bool {
         match self {
-            Self::MmaBf16A | Self::MmaBf16B | Self::MmaF32Acc => true,
+            Self::MmaBf16A | Self::MmaBf16B | Self::MmaFp8A | Self::MmaFp8B | Self::MmaF32Acc => {
+                true
+            }
             Self::Global(element) | Self::Shared(element) => element.uses_mma(),
             _ => false,
         }
@@ -145,6 +153,9 @@ impl CType {
             Self::Bf16x2 => "catena_bf16x2_t".into(),
             Self::WmmaBf16x16 => "catena_wmma_bf16x16_t".into(),
             Self::WmmaF32x8 => "catena_wmma_f32x8_t".into(),
+            Self::Fp8E4m3x4 => "catena_fp8_e4m3x4_t".into(),
+            Self::MmaFp8A => "catena_mma_fp8_a_t".into(),
+            Self::MmaFp8B => "catena_mma_fp8_b_t".into(),
             Self::MmaBf16A => "catena_mma_bf16_a_t".into(),
             Self::MmaBf16B => "catena_mma_bf16_b_t".into(),
             Self::MmaF32Acc => "catena_mma_f32_acc_t".into(),

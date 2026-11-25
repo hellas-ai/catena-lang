@@ -4,6 +4,11 @@ pub(super) fn render(bf16: bool) -> String {
     let mut source = String::from(
         r#"#include <cuda_fp8.h>
 typedef __nv_fp8_e4m3 catena_fp8_e4m3_t;
+struct catena_fp8_e4m3x4_t { uint32_t bits; };
+static_assert(sizeof(catena_fp8_e4m3x4_t) == 4, "four packed E4M3 values");
+__host__ __device__ inline catena_fp8_e4m3x4_t catena_fp8_pack4(float a, float b, float c, float d) {
+    return {__nv_fp8x4_e4m3(make_float4(a,b,c,d)).__x};
+}
 static_assert(sizeof(catena_fp8_e4m3_t) == 1, "E4M3 must occupy one byte");
 static_assert(alignof(catena_fp8_e4m3_t) == 1, "E4M3 must have byte alignment");
 // CUDA constructors use round-to-nearest-even and __NV_SATFINITE.

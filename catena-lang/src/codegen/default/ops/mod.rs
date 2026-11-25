@@ -25,7 +25,10 @@ pub(super) fn lower(
     args: Vec<Value>,
     outputs: &[Obj],
 ) -> Result<Vec<Value>, CodegenError> {
-    if op.starts_with("fp8.e4m3.") || matches!(op, "f32.to-fp8.e4m3" | "bf16.to-fp8.e4m3") {
+    if op.starts_with("fp8.e4m3x4.")
+        || op.starts_with("fp8.e4m3.")
+        || matches!(op, "f32.to-fp8.e4m3" | "bf16.to-fp8.e4m3")
+    {
         return fp8::lower(l, op, &args, outputs);
     }
     if op.starts_with("mma.") {

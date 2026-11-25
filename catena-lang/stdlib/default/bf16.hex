@@ -9,8 +9,13 @@
  (arr mma.m16n8k16.bf16.a : 0 -> 1)
  (arr mma.m16n8k16.bf16.b : 0 -> 1)
  (arr mma.m16n8k16.f32.acc : 0 -> 1)
+ (arr mma.m16n8k32.e4m3.a : 0 -> 1)
+ (arr mma.m16n8k32.e4m3.b : 0 -> 1)
 })
 (theory program type {
+ (arr mma.m16n8k32.e4m3.a.pack : {(fp8.e4m3x4 val) (fp8.e4m3x4 val) (fp8.e4m3x4 val) (fp8.e4m3x4 val)} -> (mma.m16n8k32.e4m3.a val))
+ (arr mma.m16n8k32.e4m3.b.pack : {(fp8.e4m3x4 val) (fp8.e4m3x4 val)} -> (mma.m16n8k32.e4m3.b val))
+ (arr mma.m16n8k32.e4m3-f32 : {(mma.m16n8k32.e4m3.a val) (mma.m16n8k32.e4m3.b val) (mma.m16n8k16.f32.acc val)} -> (mma.m16n8k16.f32.acc val))
  # Device-only NVIDIA primitives. All 32 lanes must execute MMA convergently.
  # Shared-memory staging still requires the caller's barriers.
  (arr mma.m16n8k16.bf16.a.pack : {(bf16x2 val) (bf16x2 val) (bf16x2 val) (bf16x2 val)} -> (mma.m16n8k16.bf16.a val))

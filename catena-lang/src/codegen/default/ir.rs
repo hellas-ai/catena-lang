@@ -95,6 +95,7 @@ pub(super) struct Modules {
     pub(super) bf16_dot: bool,
     pub(super) wmma: bool,
     pub(super) nvidia_mma: bool,
+    pub(super) nvidia_fp8_mma: bool,
     pub(super) functions: BTreeMap<String, Function>,
     pub(super) kernels: BTreeMap<String, Function>,
     pub(super) exports: Vec<GeneratedFunction>,

@@ -13,13 +13,36 @@ pub(super) fn lower(
     outputs: &[Obj],
 ) -> Result<Vec<Value>, CodegenError> {
     use CType::*;
-    if op == "fp8.e4m3.size" {
+    if op == "fp8.e4m3.size" || op == "fp8.e4m3x4.size" {
         let ty = single_output(outputs)?;
         if !runtime_args(args).is_empty() || runtime(&ty)? != Some(U32) {
             return Err(invalid(op, "E4M3 size requires unit and a u32 size result"));
         }
         l.modules.fp8 = true;
-        let value = l.emit(&ty, "sizeof(catena_fp8_e4m3_t)")?;
+        let value = l.emit(
+            &ty,
+            if op == "fp8.e4m3.size" {
+                "sizeof(catena_fp8_e4m3_t)"
+            } else {
+                "sizeof(catena_fp8_e4m3x4_t)"
+            },
+        )?;
+        return results(l, outputs, vec![value]);
+    }
+    if op == "fp8.e4m3x4.pack" {
+        let ty = single_output(outputs)?;
+        let args = runtime_args(args);
+        if runtime(&ty)? != Some(Fp8E4m3x4)
+            || args.len() != 4
+            || args
+                .iter()
+                .any(|a| runtime(&a.ty).ok().flatten() != Some(F32))
+        {
+            return Err(invalid(op, "packed E4M3 requires four F32 values"));
+        }
+        let xs = args.iter().map(expr).collect::<Result<Vec<_>, _>>()?;
+        l.modules.fp8 = true;
+        let value = l.emit(&ty, format!("catena_fp8_pack4({})", xs.join(",")))?;
         return results(l, outputs, vec![value]);
     }
     let (input, output, helper) = match op {

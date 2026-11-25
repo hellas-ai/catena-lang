@@ -2,6 +2,8 @@
 //! every file under src, including this helper and its C++ source.
 pub(super) const SUPPORT: &str = include_str!("nvidia_mma.h");
 
+pub(super) const FP8_SUPPORT: &str = include_str!("nvidia_fp8_mma.h");
+
 #[cfg(test)]
 mod tests {
     use super::super::lower_types::CType;
@@ -62,6 +64,53 @@ mod tests {
         assert_eq!(runtime(&scalar(A)).unwrap(), Some(CType::MmaBf16A));
         assert_eq!(runtime(&scalar(B)).unwrap(), Some(CType::MmaBf16B));
         assert_eq!(runtime(&scalar(C)).unwrap(), Some(CType::MmaF32Acc));
+    }
+
+    #[test]
+    fn fp8_operands_are_typed_and_track_native_support() {
+        let templates = BTreeMap::new();
+        for (op, inputs, output) in [
+            (
+                "mma.m16n8k32.e4m3.a.pack",
+                vec!["fp8.e4m3x4"; 4],
+                "mma.m16n8k32.e4m3.a",
+            ),
+            (
+                "mma.m16n8k32.e4m3.b.pack",
+                vec!["fp8.e4m3x4"; 2],
+                "mma.m16n8k32.e4m3.b",
+            ),
+            (
+                "mma.m16n8k32.e4m3-f32",
+                vec!["mma.m16n8k32.e4m3.a", "mma.m16n8k32.e4m3.b", C],
+                C,
+            ),
+        ] {
+            let args = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, t)| value(t, &format!("x{i}")))
+                .collect::<Vec<_>>();
+            let mut lower = Lowerer::new(&templates);
+            assert!(
+                lower
+                    .lower_operation(op, args.clone(), &[scalar(output)])
+                    .is_err()
+            );
+            lower.place = Place::Device;
+            for i in 0..args.len() {
+                let mut bad = args.clone();
+                bad[i] = value("u32", "bad");
+                assert!(lower.lower_operation(op, bad, &[scalar(output)]).is_err());
+            }
+            assert!(
+                lower
+                    .lower_operation(op, args.clone(), &[scalar("f32")])
+                    .is_err()
+            );
+            lower.lower_operation(op, args, &[scalar(output)]).unwrap();
+            assert!(lower.modules.nvidia_fp8_mma && lower.modules.fp8 && lower.modules.nvidia_mma);
+        }
     }
 
     fn module() -> Modules {

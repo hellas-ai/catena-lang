@@ -1,0 +1,22 @@
+# CUDA E4M3 support
+
+## Where scaling belongs
+
+**Keep checkpoint formats and quantization policy at the model layer.** Catena’s E4M3 type should represent a single encoded value. The checkpoint loader should interpret the checkpoint’s encoding, scale representation, and block layout, then pass the encoded weights and scales as separate buffers. Inference code should choose how to quantize activations and apply scales.
+
+Scale placement still matters inside the kernel. If a scale factor is constant across the entire reduction dimension K for an output, the kernel can apply it after accumulation. If scales vary along K, the kernel must scale each block’s partial sum before combining it with other blocks, or dequantize the operands before multiplying. Keep those operations explicit in Hex initially. A future fused GEMM helper can accept scales and block geometry as inputs.
+
+## Initial implementation
+
+- Add only CUDA `fp8.e4m3`, with explicit conversions to and from F32 and typed global and shared memory views. Use CUDA’s round-to-nearest-even, finite-saturating conversion from F32. CUDA 12.4 compiled this path for the repo’s existing `sm_80` target. [CUDA build flags](/home/jani/work/catgrad/catena-lang/catena-lang/src/runtime/artifact.rs:108)
+- Add `Runtime::mem_u8` and `MemOwn::try_to_u8_vec` for encoded buffers. Use the existing `MemOwn` and `MemRef` ABI. Emit `cuda_fp8.h` only when needed and report a CUDA-only diagnostic for E4M3 use on HIP.
+
+## Native tensor-core follow-on
+
+- Add a warp-level E4M3×E4M3 `m16n8k32` primitive with F32 accumulation, following the existing BF16 MMA path. CUDA 12.4 accepted the instruction for `sm_89` and `sm_90` and rejected it for `sm_80`. Add an explicit CUDA architecture override, default it to `sm_80`, and include the resolved target in the native artifact cache key. [Existing NVIDIA MMA wrapper](/home/jani/work/catgrad/catena-lang/catena-lang/src/codegen/default/nvidia_mma.h)
+
+## Verification
+
+- Test byte-exact buffer round trips, all 256 E4M3 encodings, and conversion boundaries. Verify that ordinary modules omit the FP8 header.
+- Validate native MMA lane mapping and accumulation against a CPU reference. For a scaled inference kernel, include two K blocks with different scales to catch accidental scaling of the final sum. The local CUDA probes verified compilation. GPU execution still requires hardware.
+

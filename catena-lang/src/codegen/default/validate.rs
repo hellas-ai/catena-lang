@@ -54,10 +54,18 @@ fn validate_body(
                         "NVIDIA MMA requires device execution and module support",
                     ));
                 }
+                if a.ty == CType::MmaFp8A && !modules.nvidia_fp8_mma {
+                    return Err(error(
+                        function,
+                        "FP8 MMA requires native FP8 module support",
+                    ));
+                }
                 if result.ty != CType::MmaF32Acc
                     || accumulator.ty != CType::MmaF32Acc
-                    || a.ty != CType::MmaBf16A
-                    || b.ty != CType::MmaBf16B
+                    || !matches!(
+                        (&a.ty, &b.ty),
+                        (CType::MmaBf16A, CType::MmaBf16B) | (CType::MmaFp8A, CType::MmaFp8B)
+                    )
                 {
                     return Err(error(
                         function,

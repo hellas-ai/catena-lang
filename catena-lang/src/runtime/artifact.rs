@@ -110,8 +110,15 @@ fn compile_uncached(
                 .arg("-Xcompiler")
                 .arg("-fPIC")
                 .arg("--std=c++17")
-                // Default to SM_80 (Ampere and later)
-                .arg("-arch=sm_80")
+                // Explicit FP8 opt-in assumes SM89+ hardware and a suitable toolkit.
+                // nvcc's -arch shorthand embeds PTX for forward compatibility.
+                .arg(
+                    if fs::read_to_string(module_path)?.contains("// CATENA_CUDA_MIN_SM=89") {
+                        "-arch=sm_89"
+                    } else {
+                        "-arch=sm_80"
+                    },
+                )
                 // Match the no-FMA intent for generated arithmetic.
                 .arg("--fmad=false");
         }
@@ -139,7 +146,7 @@ fn compile_uncached(
 
 // Bump when compiler flags or native-build behavior change. Toolchain and GPU
 // changes require clearing this development cache manually.
-const NATIVE_CACHE_VERSION: &[u8] = b"catena-native-v1";
+const NATIVE_CACHE_VERSION: &[u8] = b"catena-native-v2";
 
 fn native_key(source: &[u8], dialect: GpuDialect, version: &[u8]) -> String {
     let mut hash = Sha256::new();

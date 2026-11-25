@@ -26,6 +26,21 @@ pub(super) fn lower(
     let xs = args.iter().map(expr).collect::<Result<Vec<_>, _>>()?;
     use CType::*;
     let (expected, inputs, expression) = match op {
+        "mma.m16n8k32.e4m3.a.pack" => (
+            MmaFp8A,
+            vec![Some(Fp8E4m3x4); 4],
+            format!("catena_mma_fp8_a_pack({})", xs.join(",")),
+        ),
+        "mma.m16n8k32.e4m3.b.pack" => (
+            MmaFp8B,
+            vec![Some(Fp8E4m3x4); 2],
+            format!("catena_mma_fp8_b_pack({})", xs.join(",")),
+        ),
+        "mma.m16n8k32.e4m3-f32" => (
+            MmaF32Acc,
+            vec![Some(MmaFp8A), Some(MmaFp8B), Some(MmaF32Acc)],
+            String::new(),
+        ),
         "mma.m16n8k16.bf16.a.pack" => (
             MmaBf16A,
             vec![Some(Bf16x2); 4],
@@ -63,7 +78,10 @@ pub(super) fn lower(
     }
     l.modules.bf16 = true;
     l.modules.nvidia_mma = true;
-    let v = if op == "mma.m16n8k16.bf16-f32" {
+    let fp8 = op.starts_with("mma.m16n8k32.");
+    l.modules.fp8 |= fp8;
+    l.modules.nvidia_fp8_mma |= fp8;
+    let v = if op == "mma.m16n8k16.bf16-f32" || op == "mma.m16n8k32.e4m3-f32" {
         let name = l.fresh("v");
         let variable = |name: &str, ty| Variable {
             name: name.into(),
@@ -71,8 +89,8 @@ pub(super) fn lower(
         };
         l.body.push(Instruction::NvidiaMma {
             result: variable(&name, MmaF32Acc),
-            a: variable(xs[0], MmaBf16A),
-            b: variable(xs[1], MmaBf16B),
+            a: variable(xs[0], if fp8 { MmaFp8A } else { MmaBf16A }),
+            b: variable(xs[1], if fp8 { MmaFp8B } else { MmaBf16B }),
             accumulator: variable(xs[2], MmaF32Acc),
         });
         Value {

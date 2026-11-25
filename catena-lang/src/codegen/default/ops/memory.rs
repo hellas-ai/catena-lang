@@ -26,8 +26,9 @@ pub(super) fn lower(
             | "memoryelement.bf16"
             | "memoryelement.bf16x2"
             | "memoryelement.fp8.e4m3"
+            | "memoryelement.fp8.e4m3x4"
     ) {
-        l.modules.fp8 |= name == "memoryelement.fp8.e4m3";
+        l.modules.fp8 |= matches!(name, "memoryelement.fp8.e4m3" | "memoryelement.fp8.e4m3x4");
         return outputs.iter().map(|ty| l.erased(ty)).collect();
     }
     if name == "free" {
@@ -52,12 +53,16 @@ pub(super) fn lower(
             | "mem_cast_own_bf16x2"
             | "mem_cast_ref_bf16x2"
             | "mem_cast_own_fp8.e4m3"
+            | "mem_cast_own_fp8.e4m3x4"
             | "mem_cast_ref_fp8.e4m3"
+            | "mem_cast_ref_fp8.e4m3x4"
     ) {
         let [memory] = values.as_slice() else {
             return Err(invalid(op, "mem_cast requires one memory operand"));
         };
-        let element = if name.ends_with("fp8.e4m3") {
+        let element = if name.ends_with("fp8.e4m3x4") {
+            "catena_fp8_e4m3x4_t"
+        } else if name.ends_with("fp8.e4m3") {
             "catena_fp8_e4m3_t"
         } else if name.ends_with("bf16x2") {
             "catena_bf16x2_t"
@@ -171,7 +176,9 @@ pub(super) fn lower(
             | "global_own_bf16x2"
             | "global_ref_bf16x2"
             | "global_own_fp8.e4m3"
-            | "global_ref_fp8.e4m3",
+            | "global_own_fp8.e4m3x4"
+            | "global_ref_fp8.e4m3"
+            | "global_ref_fp8.e4m3x4",
             [mem, count],
         ) => {
             let Some(CType::Global(element)) = runtime(&ty)? else {

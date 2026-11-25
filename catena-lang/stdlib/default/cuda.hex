@@ -1,0 +1,6 @@
+# All 32 lanes must participate convergently; xor mask is in 0..31.
+(theory program type {
+ # CUDA fast FP32 exp; used for online softmax, not reproducible math.
+ (arr cuda.math.exp-f32 : (f32 val) -> (f32 val))
+ (arr cuda.warp.shuffle-xor-f32 : {(f32 val) (u32 val)} -> (f32 val))
+})

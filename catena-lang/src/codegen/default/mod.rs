@@ -262,6 +262,9 @@ fn render_runtime_module(
     dialect: GpuDialect,
 ) -> Result<RuntimeModule, CodegenError> {
     validate::validate(modules)?;
+    if modules.cuda_intrinsics && dialect != GpuDialect::Cuda {
+        return Err(invalid("cuda", "CUDA device intrinsics require CUDA"));
+    }
     if modules.fp8 && dialect != GpuDialect::Cuda {
         return Err(invalid(
             "fp8.e4m3",

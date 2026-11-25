@@ -3,6 +3,7 @@
 mod barriers;
 mod bf16;
 pub(super) mod control;
+mod cuda;
 mod fp8;
 mod geometry;
 pub(super) mod launch;
@@ -25,6 +26,9 @@ pub(super) fn lower(
     args: Vec<Value>,
     outputs: &[Obj],
 ) -> Result<Vec<Value>, CodegenError> {
+    if matches!(op, "cuda.warp.shuffle-xor-f32" | "cuda.math.exp-f32") {
+        return cuda::lower(l, op, &args, outputs);
+    }
     if op.starts_with("fp8.e4m3x4.")
         || op.starts_with("fp8.e4m3.")
         || matches!(op, "f32.to-fp8.e4m3" | "bf16.to-fp8.e4m3")

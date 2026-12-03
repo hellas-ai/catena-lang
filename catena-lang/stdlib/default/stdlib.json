@@ -3,6 +3,8 @@
   "files": [
     "abi.hex",
     "bf16.hex",
+    "fp8.hex",
+    "cuda.hex",
     "assert.hex",
     "closure_converted.hex",
     "equality.hex",

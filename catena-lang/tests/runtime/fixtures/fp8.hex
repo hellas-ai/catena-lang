@@ -1,0 +1,157 @@
+# E4M3 global storage with a BF16 arithmetic kernel and a bit-preserving copy.
+(theory type nat {
+(arr testfp8.left : 0 -> 1)
+(arr testfp8.right : 0 -> 1)
+(arr testfp8.value : 0 -> 1)
+(arr testfp8.count : 0 -> 1)
+(arr testfp8.memory : 0 -> 1)
+(arr testfp8.index : 0 -> 1)
+(arr testfp8.end : 0 -> 1)
+(arr testfp8.predicate : 0 -> 1)
+(arr testfp8.blocks : 0 -> 1)
+(arr testfp8.threads : 0 -> 1)
+(arr testfp8.one : 0 -> 1)
+(arr testfp8.grid : 0 -> 1)
+(arr testfp8.block : 0 -> 1)
+(arr testfp8.thread : 0 -> 1)
+(arr testfp8.phase : 0 -> 1)
+})
+(theory program type {
+(arr meta.testfp8.count : 1 -> testfp8.count)
+(arr meta.testfp8.index : 1 -> testfp8.index)
+(arr meta.testfp8.blocks : 1 -> testfp8.blocks)
+(arr meta.testfp8.threads : 1 -> testfp8.threads)
+(arr meta.testfp8.one : 1 -> testfp8.one)
+(arr meta.testfp8.grid : 1 -> testfp8.grid)
+(arr meta.testfp8.block : 1 -> testfp8.block)
+(arr meta.testfp8.thread : 1 -> testfp8.thread)
+(arr meta.testfp8.fp8.e4m3-instantiate.1 : {1} -> {1 ({testfp8.index testfp8.count} prop.Less)})
+(arr meta.testfp8.fp8.e4m3-instantiate.3 : {((cap.own mem) val) ({testfp8.count u64} :)} -> {({((cap.own mem) val) ({testfp8.count u64} :)} *) testfp8.count testfp8.memory})
+(arr meta.testfp8.fp8.e4m3-instantiate.4 : {1} -> {1 ({testfp8.index testfp8.count} prop.Less)})
+(arr meta.testfp8.fp8.e4m3-instantiate.5 : {({testfp8.index u64} :) (({testfp8.index testfp8.count} prop.Less) |-)} -> {({({testfp8.index u64} :) (({testfp8.index testfp8.count} prop.Less) |-)} *) testfp8.count testfp8.index})
+(arr meta.testfp8.fp8.e4m3-instantiate.12 : {((cap.own mem) val) ({testfp8.count u64} :)} -> {({((cap.own mem) val) ({testfp8.count u64} :)} *) testfp8.count testfp8.memory})
+(arr meta.testfp8.fp8.e4m3-instantiate.13 : {1} -> {1 ({testfp8.index testfp8.count} prop.Less)})
+(arr meta.testfp8.fp8.e4m3-instantiate.14 : {({testfp8.index u64} :) (({testfp8.index testfp8.count} prop.Less) |-)} -> {({({testfp8.index u64} :) (({testfp8.index testfp8.count} prop.Less) |-)} *) testfp8.count testfp8.index})
+(arr meta.testfp8.fp8.e4m3-instantiate.15 : {1} -> {1 ({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid testfp8.block testfp8.count fp8.e4m3 testfp8.thread testfp8.memory ({testfp8.count testfp8.index} stdlib.gpu.memory.sort.At)} stdlib.gpu.memory.prop.GlobalOwn)})
+(arr meta.testfp8.fp8.e4m3-instantiate.16 : {({testfp8.memory ({testfp8.count fp8.e4m3} stdlib.gpu.memory.type.Global)} :) ({({testfp8.count testfp8.index} stdlib.gpu.memory.sort.At) ({testfp8.count} stdlib.gpu.memory.type.Ix)} :) (fp8.e4m3 val) (({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid testfp8.block testfp8.count fp8.e4m3 testfp8.thread testfp8.memory ({testfp8.count testfp8.index} stdlib.gpu.memory.sort.At)} stdlib.gpu.memory.prop.GlobalOwn) |-)} -> {({({testfp8.memory ({testfp8.count fp8.e4m3} stdlib.gpu.memory.type.Global)} :) ({({({testfp8.count testfp8.index} stdlib.gpu.memory.sort.At) ({testfp8.count} stdlib.gpu.memory.type.Ix)} :) ({(fp8.e4m3 val) (({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid testfp8.block testfp8.count fp8.e4m3 testfp8.thread testfp8.memory ({testfp8.count testfp8.index} stdlib.gpu.memory.sort.At)} stdlib.gpu.memory.prop.GlobalOwn) |-)} *)} *)} *) fp8.e4m3 ({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid testfp8.block testfp8.thread testfp8.count testfp8.memory ({testfp8.count testfp8.index} stdlib.gpu.memory.sort.At)})
+})
+(def program stdlib.test.fp8.grid : {(u64 val)} -> ({testfp8.grid ({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2)} stdlib.gpu.geometry.type.Grid)} :) =
+ ([blocks.]
+  ([.] unit.intro meta.testfp8.blocks [x0.])
+  ([.blocks x0] smolcat.value.named_at [x1.])
+  ([.] const.u64.0x0000000000000001 [x2.])
+  ([.] unit.intro meta.testfp8.one [x3.])
+  ([.x2 x3] smolcat.value.named_at [x4.])
+  ([.] const.u64.0x0000000000000100 [x5.])
+  ([.] unit.intro meta.testfp8.threads [x6.])
+  ([.x5 x6] smolcat.value.named_at [x7.])
+  ([.] const.u64.0x0000000000000001 [x8.])
+  ([.] unit.intro meta.testfp8.one [x9.])
+  ([.x8 x9] smolcat.value.named_at [x10.])
+  ([.x1 x4 x7 x10] stdlib.gpu.geometry.make_grid [x11 x12.])
+  ([.x12] unsafe.discard unit.elim)
+  ([.x11] :.forget [x13.])
+  ([.] unit.intro meta.testfp8.grid [x14.])
+  ([.x13 x14] smolcat.value.named_at [x15.])
+  [. x15]
+ ))
+
+(def program stdlib.test.fp8.thread-index : {({({testfp8.block ({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid} stdlib.gpu.geometry.type.Block)} :) (({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid testfp8.block} stdlib.gpu.geometry.type.Thread) val)} *)} -> (u64 val) =
+ ([pair.]
+  ([.pair] *.elim [x0 x1.])
+  ([.] unit.intro meta.testfp8.thread [x2.])
+  ([.x1 x2] smolcat.value.named_at [x3.])
+  ([.x3] stdlib.gpu.geometry.in_grid_index stdlib.gpu.geometry.x :.forget [x4.])
+  [. x4]
+ ))
+
+(def program stdlib.test.fp8.own-count-fp8.e4m3 : {((cap.own mem) val)} -> (u64 val) =
+ ([memory.]
+  ([.memory] stdlib.gpu.memory.mem_cast_own_fp8.e4m3 [x0.])
+  ([.x0] *.elim [x1 x2.])
+  ([.x2] *.elim [x3 x4.])
+  ([.x4] *.elim [x5 x6.])
+  ([.x5] unsafe.discard unit.elim)
+  ([.x6] unsafe.discard unit.elim)
+  ([.x1] :.forget [x7.])
+  [. x7]
+ ))
+
+
+
+(def program stdlib.test.fp8.own-read : {((cap.own mem) val) (u64 val)} -> (fp8.e4m3 val) =
+ ([memory index.]
+  ([.memory] stdlib.test.fp8.own-count-fp8.e4m3 [x0.])
+  ([.] unit.intro meta.testfp8.count [x1.])
+  ([.x0 x1] smolcat.value.named_at [x2.])
+  ([.memory x2] (meta.testfp8.fp8.e4m3-instantiate.3 {{_} (name.stdlib.gpu.memory.global_own_fp8.e4m3 lift)} evaluate {_}) [x3.])
+  ([.x3] *.elim [x4 x5.])
+  ([.x5] *.elim [x6 x7.])
+  ([.x6] unsafe.discard unit.elim)
+  ([.x7] unsafe.discard unit.elim)
+  ([.] unit.intro meta.testfp8.index [x8.])
+  ([.index x8] smolcat.value.named_at [x9.])
+  ([.] unit.intro [x10.])
+  ([.x10] (meta.testfp8.fp8.e4m3-instantiate.4 {{_} (name.unsafe.assume lift)} evaluate {_}) [x11.])
+  ([.x9 x11] (meta.testfp8.fp8.e4m3-instantiate.5 {{_} (name.stdlib.gpu.memory.ix lift)} evaluate {_}) [x12.])
+  ([.x4] :.forget [x13.])
+  ([.x12] :.forget [x14.])
+  ([.x13 x14] stdlib.gpu.memory.global_read_unsafe [x15.])
+  [. x15]
+ ))
+
+(def program stdlib.test.fp8.write-fp8.e4m3 : {((cap.own mem) val) (u64 val) (fp8.e4m3 val)} -> 1 =
+ ([memory index value.]
+  ([.memory] stdlib.test.fp8.own-count-fp8.e4m3 [x0.])
+  ([.] unit.intro meta.testfp8.count [x1.])
+  ([.x0 x1] smolcat.value.named_at [x2.])
+  ([.memory x2] (meta.testfp8.fp8.e4m3-instantiate.12 {{_} (name.stdlib.gpu.memory.global_own_fp8.e4m3 lift)} evaluate {_}) [x3.])
+  ([.x3] *.elim [x4 x5.])
+  ([.x5] *.elim [x6 x7.])
+  ([.x6] unsafe.discard unit.elim)
+  ([.x7] unsafe.discard unit.elim)
+  ([.] unit.intro meta.testfp8.index [x8.])
+  ([.index x8] smolcat.value.named_at [x9.])
+  ([.] unit.intro [x10.])
+  ([.x10] (meta.testfp8.fp8.e4m3-instantiate.13 {{_} (name.unsafe.assume lift)} evaluate {_}) [x11.])
+  ([.x9 x11] (meta.testfp8.fp8.e4m3-instantiate.14 {{_} (name.stdlib.gpu.memory.ix lift)} evaluate {_}) [x12.])
+  ([.] unit.intro [x13.])
+  ([.x13] (meta.testfp8.fp8.e4m3-instantiate.15 {{_} (name.unsafe.assume lift)} evaluate {_}) [x14.])
+  ([.x4 x12 value x14] (meta.testfp8.fp8.e4m3-instantiate.16 {{_} (name.stdlib.gpu.memory.global_write lift)} evaluate {_}) [x15.])
+  [. x15]
+ ))
+(def program stdlib.test.fp8.kernel : {((cap.own mem) val) ((cap.own mem) val) ({({testfp8.block ({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid} stdlib.gpu.geometry.type.Block)} :) (({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid testfp8.block} stdlib.gpu.geometry.type.Thread) val)} *)} -> 1 =
+ ([input output pair.]
+  ([.pair] stdlib.test.fp8.thread-index [x0.])
+  ([.input x0] stdlib.test.fp8.own-read [x1.])
+  ([.x1] fp8.e4m3.to-bf16 [x2.])
+  ([.x2 x2] stdlib.test.numeric.add bf16.to-fp8.e4m3 [x8.])
+  ([.output x0 x8] stdlib.test.fp8.write-fp8.e4m3 [x9.])
+  [. x9]
+ ))
+(def program stdlib.test.fp8.copy-kernel : {((cap.own mem) val) ((cap.own mem) val) ({({testfp8.block ({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid} stdlib.gpu.geometry.type.Block)} :) (({({testfp8.blocks testfp8.one} stdlib.gpu.geometry.sort.D2) ({testfp8.threads testfp8.one} stdlib.gpu.geometry.sort.D2) testfp8.grid testfp8.block} stdlib.gpu.geometry.type.Thread) val)} *)} -> 1 =
+ ([input output pair.]
+  ([.pair] stdlib.test.fp8.thread-index [x0.])
+  ([.input x0] stdlib.test.fp8.own-read [x1.])
+  ([.output x0 x1] stdlib.test.fp8.write-fp8.e4m3 [x9.])
+  [. x9]
+ ))
+(def program main : {((cap.own mem) val) ((cap.own mem) val)} -> {((cap.own mem) val) ((cap.own mem) val)} =
+ ([input output.]
+  ([.] const.u64.0x0000000000000001 [x0.])
+  ([.x0] stdlib.test.fp8.grid [x1.])
+  ([.input output] partial.stdlib.test.fp8.kernel.2 [x2.])
+  ([.x1 x2] unsafe.launch [unit.])
+  ([.unit] unit.elim)
+  [. input output]
+ ))
+
+(def program copy : {((cap.own mem) val) ((cap.own mem) val)} -> {((cap.own mem) val) ((cap.own mem) val)} =
+ ([input output.]
+  ([.] const.u64.0x0000000000000001 [x0.])
+  ([.x0] stdlib.test.fp8.grid [x1.])
+  ([.input output] partial.stdlib.test.fp8.copy-kernel.2 [x2.])
+  ([.x1 x2] unsafe.launch [unit.])
+  ([.unit] unit.elim)
+  [. input output]
+ ))

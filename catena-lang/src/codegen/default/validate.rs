@@ -54,10 +54,20 @@ fn validate_body(
                         "NVIDIA MMA requires device execution and module support",
                     ));
                 }
+                if a.ty == CType::MmaFp8A && !modules.nvidia_fp8_mma {
+                    return Err(error(
+                        function,
+                        "FP8 MMA requires native FP8 module support",
+                    ));
+                }
                 if result.ty != CType::MmaF32Acc
                     || accumulator.ty != CType::MmaF32Acc
-                    || a.ty != CType::MmaBf16A
-                    || b.ty != CType::MmaBf16B
+                    || !matches!(
+                        (&a.ty, &b.ty),
+                        (CType::MmaBf16A, CType::MmaBf16B)
+                            | (CType::MmaFp8A, CType::MmaFp8B)
+                            | (CType::MmaNvfp4A, CType::MmaNvfp4B)
+                    )
                 {
                     return Err(error(
                         function,
@@ -151,6 +161,15 @@ fn validate_fragment(
     place: Place,
     variable: &Variable,
 ) -> Result<(), CodegenError> {
+    if variable.ty.uses_fp8() && !modules.fp8 {
+        return Err(error(function, "E4M3 requires FP8 module support"));
+    }
+    if variable.ty.uses_nvfp4() && (place != Place::Device || !modules.nvidia_nvfp4) {
+        return Err(error(
+            function,
+            "NVFP4 types require device execution and module support",
+        ));
+    }
     if variable.ty.uses_mma() && (place != Place::Device || !modules.bf16 || !modules.nvidia_mma) {
         return Err(error(
             function,

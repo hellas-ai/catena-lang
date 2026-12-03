@@ -191,6 +191,11 @@ impl Runtime {
         MemOwn::from_u64_slice(values, self.gpu.dialect())
     }
 
+    /// Copy encoded bytes into device memory for this context.
+    pub fn mem_u8(&self, values: &[u8]) -> Result<MemOwn, MemError> {
+        MemOwn::from_u8_slice(values, self.gpu.dialect())
+    }
+
     /// Copy `u16` values into device memory for this context.
     pub fn mem_u16(&self, values: &[u16]) -> Result<MemOwn, MemError> {
         MemOwn::from_u16_slice(values, self.gpu.dialect())

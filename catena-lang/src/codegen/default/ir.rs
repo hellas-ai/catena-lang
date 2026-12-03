@@ -90,10 +90,14 @@ impl Function {
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(super) struct Modules {
+    pub(super) fp8: bool,
     pub(super) bf16: bool,
     pub(super) bf16_dot: bool,
     pub(super) wmma: bool,
     pub(super) nvidia_mma: bool,
+    pub(super) nvidia_fp8_mma: bool,
+    pub(super) nvidia_nvfp4: bool,
+    pub(super) cuda_intrinsics: bool,
     pub(super) functions: BTreeMap<String, Function>,
     pub(super) kernels: BTreeMap<String, Function>,
     pub(super) exports: Vec<GeneratedFunction>,

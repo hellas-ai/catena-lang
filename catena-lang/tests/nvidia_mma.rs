@@ -67,3 +67,26 @@ fn host_mma_is_rejected_and_unused_declarations_emit_no_support() -> anyhow::Res
     }
     Ok(())
 }
+
+#[test]
+fn fp8_declarations_lower_and_reject_hip() -> anyhow::Result<()> {
+    let source = include_str!("runtime/fixtures/bf16.hex").replace(
+        "([.x1 x1 x6] bf16x2.dot-f32 [x7.])",
+        r#"([.x6 x6 x6 x6] fp8.e4m3x4.pack [packed.])
+        ([.packed packed packed packed] mma.m16n8k32.e4m3.a.pack [a.])
+        ([.packed packed] mma.m16n8k32.e4m3.b.pack [b.])
+        ([.] unit.intro mma.m16n8k16.f32.acc.zero [zero.])
+        ([.a b zero] mma.m16n8k32.e4m3-f32 [sum.])
+        ([.] const.u32.0x00000000 [slot.])
+        ([.sum slot] mma.m16n8k16.f32.acc.get [x7.])"#,
+    );
+    let module = build(&source, GpuDialect::Cuda)?;
+    assert!(
+        module
+            .source
+            .contains("mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32")
+    );
+    assert!(module.source.contains("CATENA_CUDA_MIN_SM=89"));
+    assert!(build(&source, GpuDialect::Hip).is_err());
+    Ok(())
+}

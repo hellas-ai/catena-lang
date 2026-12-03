@@ -18,8 +18,17 @@ pub(super) fn render(modules: &Modules, dialect: GpuDialect) -> String {
             modules.wmma,
         ));
     }
+    if modules.fp8 {
+        out.push_str(&super::fp8_support::render(modules.bf16));
+    }
     if modules.nvidia_mma {
         out.push_str(super::nvidia_mma::SUPPORT);
+        if modules.nvidia_fp8_mma {
+            out.push_str(super::nvidia_mma::FP8_SUPPORT);
+        }
+        if modules.nvidia_nvfp4 {
+            out.push_str(include_str!("nvidia_nvfp4.h"));
+        }
     }
     for (kernel, functions) in [(true, &modules.kernels), (false, &modules.functions)] {
         for f in functions.values() {
@@ -81,9 +90,14 @@ fn render_body(
             } => {
                 writeln!(
                     out,
-                    "{indent}{} {} = catena_mma_bf16_f32({},{},{});",
+                    "{indent}{} {} = {}({},{},{});",
                     result.ty.c_name(),
                     result.name,
+                    match a.ty {
+                        CType::MmaFp8A => "catena_mma_fp8_f32",
+                        CType::MmaNvfp4A => "catena_mma_nvfp4_f32",
+                        _ => "catena_mma_bf16_f32",
+                    },
                     a.name,
                     b.name,
                     accumulator.name

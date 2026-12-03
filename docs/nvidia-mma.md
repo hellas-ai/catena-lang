@@ -1,4 +1,4 @@
-# NVIDIA BF16 MMA
+# NVIDIA warp MMA
 
 The default stdlib exposes native NVIDIA warp MMA for CUDA `sm_80+`:
 `mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32`. The three fragment types
@@ -40,7 +40,35 @@ structural validation does not prove convergence. Shared-memory staging requires
 the caller's usual synchronization barriers. Arithmetic has no cross-vendor
 bitwise reproducibility guarantee.
 
-## Validation
+## NVIDIA NVFP4 MMA
+
+On CUDA `sm_120a`, the default stdlib exposes block-scaled `m16n8k64` warp
+MMA. The A and B operands contain E2M1 data with one UE4M3 scale per 16
+elements. The addend and result use the existing four-element F32 accumulator.
+
+- `nvfp4.e2m1x8.from-bits` takes a `u32` with the first element in the low nibble.
+- `nvfp4.ue4m3x4.from-bits` takes four scale bytes in increasing K order.
+- `mma.m16n8k64.nvfp4.a.pack` takes four E2M1 words and one scale word.
+- `mma.m16n8k64.nvfp4.b.pack` takes two E2M1 words and one scale word.
+- `mma.m16n8k64.nvfp4-f32` performs the warp MMA.
+
+For lane `l`, let `g = l / 4` and `t = l % 4`. A words begin at
+`(g, 8*t)`, `(g+8, 8*t)`, `(g, 8*t+32)`, and `(g+8, 8*t+32)`.
+B words begin at `(8*t, g)` and `(8*t+32, g)`. A's scale word comes from
+row `g+8*(t%2)` and B's scale word comes from column `g`. Each accumulator
+element uses the same row and column layout as the BF16 operation above.
+Any outer F32 scale multipliers apply after MMA. All 32 warp lanes must
+participate.
+
+`nvfp4.group16.quantize` accepts a positive outer scale followed by 16 BF16
+values. It returns two E2M1 words and one UE4M3 scale byte through the
+`.low`, `.high`, and `.scale` accessors. Use `nvfp4.pack-scales` to combine
+four scale bytes, low byte first.
+
+Modules using these operations compile for `sm_120a` with a CUDA toolkit
+that supports the instruction.
+
+## BF16 validation
 
 Local checks (Rust and a C++ compiler, without CUDA or a GPU):
 

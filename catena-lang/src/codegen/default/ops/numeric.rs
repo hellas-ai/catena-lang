@@ -152,16 +152,12 @@ pub(super) fn lower(
                         condition: format!("{y} != 0"),
                     });
                 }
-                // BF16 SDK calls preserve rounding at each arithmetic boundary.
-                // Comparisons/min/max share the normal expression renderer.
+                // Preserve BF16 rounding at each arithmetic boundary.
                 if input == CType::Bf16 && matches!(name, "+" | "-" | "*" | "/") {
-                    let helper = match name {
-                        "+" => "add",
-                        "-" => "sub",
-                        "*" => "mul",
-                        _ => "div",
-                    };
-                    let value = l.emit(&ty, format!("catena_bf16_{helper}({x},{y})"))?;
+                    let expression = format!(
+                        "catena_bf16_from_f32(catena_bf16_to_f32({x}) {name} catena_bf16_to_f32({y}))"
+                    );
+                    let value = l.emit(&ty, expression)?;
                     return results(l, outputs, vec![value]);
                 }
                 match name {

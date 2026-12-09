@@ -17,6 +17,10 @@ static_assert(sizeof(catena_bf16_t) == 2, "BF16 must occupy two bytes");
 static_assert(alignof(catena_bf16_t) == 2, "BF16 must have two-byte alignment");
 
 __host__ __device__ static inline catena_bf16_t catena_bf16_from_f32(float value) {{
+    // Use one quiet NaN encoding across SDKs, independent of sign and payload.
+    if ((catena_f32_bitcast_u32(value) & 0x7fffffffu) > 0x7f800000u) {{
+        return __ushort_as_bfloat16(0x7fc0u);
+    }}
     return {from_f32};
 }}
 __host__ __device__ static inline float catena_bf16_to_f32(catena_bf16_t value) {{
@@ -35,10 +39,6 @@ __host__ __device__ static inline uint16_t catena_bf16_bitcast_u16(catena_bf16_t
 pub(super) fn render(dialect: GpuDialect, dot: bool, wmma: bool) -> String {
     let mut source = native_support(dialect);
     source.push_str(r#"
-__host__ __device__ inline catena_bf16_t catena_bf16_add(catena_bf16_t a,catena_bf16_t b) { return __hadd_rn(a,b); }
-__host__ __device__ inline catena_bf16_t catena_bf16_sub(catena_bf16_t a,catena_bf16_t b) { return __hsub_rn(a,b); }
-__host__ __device__ inline catena_bf16_t catena_bf16_mul(catena_bf16_t a,catena_bf16_t b) { return __hmul_rn(a,b); }
-__host__ __device__ inline catena_bf16_t catena_bf16_div(catena_bf16_t a,catena_bf16_t b) { return __hdiv(a,b); }
 __host__ __device__ inline catena_bf16_t catena_bf16_neg(catena_bf16_t a) { return __hneg(a); }
 struct alignas(4) catena_bf16x2_t { uint32_t bits; };
 static_assert(sizeof(catena_bf16x2_t)==4 && alignof(catena_bf16x2_t)==4,"packed BF16 must occupy four aligned bytes");

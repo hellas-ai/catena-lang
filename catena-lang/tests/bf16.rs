@@ -28,8 +28,18 @@ fn shared_scalar_operations_keep_bf16_types() -> anyhow::Result<()> {
  ([.h b] bf16x2.pack bf16x2.high bf16.to-f32)))"#;
     for dialect in [GpuDialect::Hip, GpuDialect::Cuda] {
         let module = build(source, dialect)?;
-        assert!(module.source.contains("catena_bf16_mul("));
-        assert!(module.source.contains("__hmul_rn(a,b)"));
+        for operator in ["+", "-", "*", "/"] {
+            assert!(
+                module
+                    .source
+                    .contains(&format!(" {operator} catena_bf16_to_f32("))
+            );
+        }
+        assert!(
+            module
+                .source
+                .contains("catena_bf16_from_f32(catena_bf16_to_f32(")
+        );
         assert!(module.source.contains("uint16_t"));
         assert!(!module.source.contains("__builtin_amdgcn_fdot2"));
     }
@@ -146,10 +156,10 @@ fn hip_sdk_scalar_rounding_and_special_values() -> anyhow::Result<()> {
 #include <cassert>
 uint32_t bits(float f) {uint32_t u;std::memcpy(&u,&f,4);return u;}
 float word(uint32_t u) {float f;std::memcpy(&f,&u,4);return f;}
-float rounded(float f) {uint32_t u=bits(f);if((u&0x7fffffff)>0x7f800000)u=(u&0xffff0000)|0x400000;else u=(u+0x7fff+((u>>16)&1))&0xffff0000;return word(u);}
-void same(float a,float b) {assert((std::isnan(a)&&std::isnan(b)) || bits(a)==bits(b));}
+float rounded(float f) {uint32_t u=bits(f);if((u&0x7fffffff)>0x7f800000)return word(0x7fc00000);return word((u+0x7fff+((u>>16)&1))&0xffff0000);}
+void same(float a,float b) {assert(bits(a)==bits(b));}
 int main() {
-float values[]={0.0f,-0.0f,1.0f,-1.0f,1.0078125f,word(0x3f808000),word(0x3f818000),word(0x00010000),INFINITY,-INFINITY,NAN};
+float values[]={0.0f,-0.0f,1.0f,-1.0f,1.0078125f,word(0x3f808000),word(0x3f818000),word(0x00010000),INFINITY,-INFINITY,word(0x7f810000),word(0xffc10000)};
 float result;
 "#;
     cpp += &format!(

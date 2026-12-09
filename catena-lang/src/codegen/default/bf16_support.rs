@@ -40,9 +40,6 @@ __host__ __device__ inline catena_bf16_t catena_bf16_sub(catena_bf16_t a,catena_
 __host__ __device__ inline catena_bf16_t catena_bf16_mul(catena_bf16_t a,catena_bf16_t b) { return __hmul_rn(a,b); }
 __host__ __device__ inline catena_bf16_t catena_bf16_div(catena_bf16_t a,catena_bf16_t b) { return __hdiv(a,b); }
 __host__ __device__ inline catena_bf16_t catena_bf16_neg(catena_bf16_t a) { return __hneg(a); }
-__device__ inline catena_bf16_t catena_bf16_exp(catena_bf16_t a) { return hexp(a); }
-__device__ inline catena_bf16_t catena_bf16_sqrt(catena_bf16_t a) { return hsqrt(a); }
-__device__ inline catena_bf16_t catena_bf16_rsqrt(catena_bf16_t a) { return hrsqrt(a); }
 struct alignas(4) catena_bf16x2_t { uint32_t bits; };
 static_assert(sizeof(catena_bf16x2_t)==4 && alignof(catena_bf16x2_t)==4,"packed BF16 must occupy four aligned bytes");
 // Byte copies permit packed access to storage previously written as BF16 scalars.

@@ -26,8 +26,6 @@ pub(super) fn lower(
             | "stdlib.numeric.signed.int"
             | "stdlib.numeric.signed.f32"
             | "stdlib.numeric.signed.bf16"
-            | "stdlib.numeric.floating.f32"
-            | "stdlib.numeric.floating.bf16"
     ) {
         return outputs.iter().map(|t| l.erased(t)).collect();
     }
@@ -107,27 +105,10 @@ pub(super) fn lower(
             {
                 format!("float({x})")
             }
-            ("exp" | "sqrt" | "rsqrt", [x])
-                if runtime(&values[0].ty)? == Some(CType::Bf16) && out == CType::Bf16 =>
-            {
-                if l.place != Place::Device {
-                    return Err(invalid(op, "BF16 transcendental requires device execution"));
-                }
-                format!("catena_bf16_{name}({x})")
-            }
             ("negate", [x])
                 if out == CType::Bf16 && runtime(&values[0].ty)? == Some(CType::Bf16) =>
             {
                 format!("catena_bf16_neg({x})")
-            }
-            ("exp" | "sqrt" | "rsqrt", [x])
-                if runtime(&values[0].ty)? == Some(CType::F32) && out == CType::F32 =>
-            {
-                match name {
-                    "exp" => format!("expf({x})"),
-                    "sqrt" => format!("sqrtf({x})"),
-                    _ => format!("(1.0f / sqrtf({x}))"),
-                }
             }
             ("negate", [x]) if out == CType::F32 && runtime(&values[0].ty)? == Some(CType::F32) => {
                 format!("-{x}")

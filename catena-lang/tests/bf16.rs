@@ -52,17 +52,11 @@ fn typed_memory_and_device_dot_support_both_backends() -> anyhow::Result<()> {
     Ok(())
 }
 #[test]
-fn native_dot_and_transcendentals_cannot_execute_on_host() {
-    for body in [
-        "([.acc] f32.to-bf16 [b.]) ([.b b] bf16x2.pack [p.]) ([.p p acc] bf16x2.dot-f32)",
-        "([.acc] f32.to-bf16 stdlib.test.numeric.exp bf16.to-f32)",
-        "([.acc] f32.to-bf16 stdlib.test.numeric.sqrt bf16.to-f32)",
-        "([.acc] f32.to-bf16 stdlib.test.numeric.rsqrt bf16.to-f32)",
-    ] {
-        let source = format!("(def program main : (f32 val) -> (f32 val) = ([acc.] {body}))");
-        let error = build(&source, GpuDialect::Hip).unwrap_err().to_string();
-        assert!(error.contains("requires device execution"), "{error}");
-    }
+fn packed_dot_cannot_execute_on_host() {
+    let source = "(def program main : (f32 val) -> (f32 val) =
+ ([acc.] ([.acc] f32.to-bf16 [b.]) ([.b b] bf16x2.pack [p.]) ([.p p acc] bf16x2.dot-f32)))";
+    let error = build(source, GpuDialect::Hip).unwrap_err().to_string();
+    assert!(error.contains("requires device execution"), "{error}");
 }
 #[test]
 fn f32_modules_do_not_include_bf16_support() -> anyhow::Result<()> {
@@ -85,6 +79,10 @@ fn removed_primitives_are_not_in_the_library() {
         "(arr bf16.select ",
         "(arr bf16.bitcast-u16 ",
         "(arr u16.bitcast-bf16 ",
+        "(arr stdlib.numeric.exp",
+        "(arr stdlib.numeric.sqrt",
+        "(arr stdlib.numeric.rsqrt",
+        "(arr cuda.math.exp-f32",
     ] {
         assert!(
             !source.contains(declaration),

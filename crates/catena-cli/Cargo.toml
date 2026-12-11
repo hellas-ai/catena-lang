@@ -1,0 +1,9 @@
+[package]
+name = "catena-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Command-line interface for Catena"
+
+[dependencies]
+clap.workspace = true

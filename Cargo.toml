@@ -1,8 +1,0 @@
-[workspace]
-members = ["catena-core", "catena-cli", "catena-lang"]
-resolver = "2"
-
-[workspace.dependencies]
-metacat = "0.3.0"
-open-hypergraphs = "0.3.0"
-hexpr = "0.3.0"

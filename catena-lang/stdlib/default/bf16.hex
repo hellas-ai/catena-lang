@@ -43,7 +43,6 @@
  (arr mma.m16n8k16.bf16-f32 : {(mma.m16n8k16.bf16.a val) (mma.m16n8k16.bf16.b val) (mma.m16n8k16.f32.acc val)} -> (mma.m16n8k16.f32.acc val))
  (arr stdlib.numeric.numeric.bf16 : [] -> (({bf16} stdlib.numeric.prop.Numeric) |-))
  (arr stdlib.numeric.signed.bf16 : [] -> (({bf16} stdlib.numeric.prop.Signed) |-))
- (arr stdlib.numeric.floating.bf16 : [] -> (({bf16} stdlib.numeric.prop.Floating) |-))
  (arr bf16.to-f32 : (bf16 val) -> (f32 val))
  (arr f32.to-bf16 : (f32 val) -> (bf16 val))
  (arr bf16x2.pack : {(bf16 val) (bf16 val)} -> (bf16x2 val))

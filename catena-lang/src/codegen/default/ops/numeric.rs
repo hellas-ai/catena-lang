@@ -26,8 +26,6 @@ pub(super) fn lower(
             | "stdlib.numeric.signed.int"
             | "stdlib.numeric.signed.f32"
             | "stdlib.numeric.signed.bf16"
-            | "stdlib.numeric.floating.f32"
-            | "stdlib.numeric.floating.bf16"
     ) {
         return outputs.iter().map(|t| l.erased(t)).collect();
     }
@@ -107,27 +105,10 @@ pub(super) fn lower(
             {
                 format!("float({x})")
             }
-            ("exp" | "sqrt" | "rsqrt", [x])
-                if runtime(&values[0].ty)? == Some(CType::Bf16) && out == CType::Bf16 =>
-            {
-                if l.place != Place::Device {
-                    return Err(invalid(op, "BF16 transcendental requires device execution"));
-                }
-                format!("catena_bf16_{name}({x})")
-            }
             ("negate", [x])
                 if out == CType::Bf16 && runtime(&values[0].ty)? == Some(CType::Bf16) =>
             {
                 format!("catena_bf16_neg({x})")
-            }
-            ("exp" | "sqrt" | "rsqrt", [x])
-                if runtime(&values[0].ty)? == Some(CType::F32) && out == CType::F32 =>
-            {
-                match name {
-                    "exp" => format!("expf({x})"),
-                    "sqrt" => format!("sqrtf({x})"),
-                    _ => format!("(1.0f / sqrtf({x}))"),
-                }
             }
             ("negate", [x]) if out == CType::F32 && runtime(&values[0].ty)? == Some(CType::F32) => {
                 format!("-{x}")
@@ -171,16 +152,12 @@ pub(super) fn lower(
                         condition: format!("{y} != 0"),
                     });
                 }
-                // BF16 SDK calls preserve rounding at each arithmetic boundary.
-                // Comparisons/min/max share the normal expression renderer.
+                // Preserve BF16 rounding at each arithmetic boundary.
                 if input == CType::Bf16 && matches!(name, "+" | "-" | "*" | "/") {
-                    let helper = match name {
-                        "+" => "add",
-                        "-" => "sub",
-                        "*" => "mul",
-                        _ => "div",
-                    };
-                    let value = l.emit(&ty, format!("catena_bf16_{helper}({x},{y})"))?;
+                    let expression = format!(
+                        "catena_bf16_from_f32(catena_bf16_to_f32({x}) {name} catena_bf16_to_f32({y}))"
+                    );
+                    let value = l.emit(&ty, expression)?;
                     return results(l, outputs, vec![value]);
                 }
                 match name {

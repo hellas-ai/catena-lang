@@ -163,16 +163,6 @@
     )
   )
 
-  (arr stdlib.numeric.exp
-    : (
-      [a__s610 value__s611 . ]
-      {({[ . value__s611] [ . a__s610]} :) (({[ . a__s610]} stdlib.numeric.prop.Floating) |-)}
-    )
-    -> ([a__s610 value__s611 . ] {({({[ . value__s611]} type.stdlib.numeric.exp) [ . a__s610]} :)})
-  )
-
-  (arr stdlib.numeric.floating.f32 : ([] {}) -> ([] {(({f32} stdlib.numeric.prop.Floating) |-)}))
-
   (arr stdlib.numeric.greater
     : (
       [a__s583 left__s584 right__s585 . ]
@@ -297,36 +287,9 @@
     -> ([a__s524 . ] {({({[ . a__s524]} stdlib.numeric.sort.size_of) u32} :)})
   )
 
-  (arr stdlib.numeric.rsqrt
-    : (
-      [a__s623 value__s624 . ]
-      {
-        ({[ . value__s624] [ . a__s623]} :)
-        (({[ . a__s623] [ . value__s624]} stdlib.numeric.prop.Positive) |-)
-        (({[ . a__s623]} stdlib.numeric.prop.Floating) |-)
-      }
-    )
-    -> (
-      [a__s623 value__s624 . ]
-      {({({[ . value__s624]} type.stdlib.numeric.rsqrt) [ . a__s623]} :)}
-    )
-  )
-
   (arr stdlib.numeric.signed.f32 : ([] {}) -> ([] {(({f32} stdlib.numeric.prop.Signed) |-)}))
 
   (arr stdlib.numeric.signed.int : ([] {}) -> ([] {(({type.Int} stdlib.numeric.prop.Signed) |-)}))
-
-  (arr stdlib.numeric.sqrt
-    : (
-      [a__s618 value__s619 . ]
-      {
-        ({[ . value__s619] [ . a__s618]} :)
-        (({[ . a__s618] [ . value__s619]} stdlib.numeric.prop.Nonnegative) |-)
-        (({[ . a__s618]} stdlib.numeric.prop.Floating) |-)
-      }
-    )
-    -> ([a__s618 value__s619 . ] {({({[ . value__s619]} type.stdlib.numeric.sqrt) [ . a__s618]} :)})
-  )
 
   (def stdlib.numeric.to_u64
     : ([n__s484 . ] {({[ . n__s484] u32} :)})
@@ -363,15 +326,9 @@
 
   (arr prop.Subtype : 2 -> 1)
 
-  (arr stdlib.numeric.prop.Floating : 1 -> 1)
-
   (arr stdlib.numeric.prop.Integral : 1 -> 1)
 
-  (arr stdlib.numeric.prop.Nonnegative : 2 -> 1)
-
   (arr stdlib.numeric.prop.Numeric : 1 -> 1)
-
-  (arr stdlib.numeric.prop.Positive : 2 -> 1)
 
   (arr stdlib.numeric.prop.Signed : 1 -> 1)
 
@@ -393,17 +350,11 @@
 
   (arr type.stdlib.numeric.escaped.25 : 2 -> 1)
 
-  (arr type.stdlib.numeric.exp : 1 -> 1)
-
   (arr type.stdlib.numeric.max : 2 -> 1)
 
   (arr type.stdlib.numeric.min : 2 -> 1)
 
   (arr type.stdlib.numeric.negate : 1 -> 1)
-
-  (arr type.stdlib.numeric.rsqrt : 1 -> 1)
-
-  (arr type.stdlib.numeric.sqrt : 1 -> 1)
 
   (arr u32 : 0 -> 1)
 

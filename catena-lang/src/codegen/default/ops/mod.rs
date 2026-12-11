@@ -26,7 +26,7 @@ pub(super) fn lower(
     args: Vec<Value>,
     outputs: &[Obj],
 ) -> Result<Vec<Value>, CodegenError> {
-    if matches!(op, "cuda.warp.shuffle-xor-f32" | "cuda.math.exp-f32") {
+    if op == "cuda.warp.shuffle-xor-f32" {
         return cuda::lower(l, op, &args, outputs);
     }
     if op.starts_with("fp8.e4m3x4.")

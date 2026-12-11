@@ -75,7 +75,7 @@ fn memory_and_bf16_arithmetic_kernel_compile_to_typed_accesses() -> anyhow::Resu
         "catena_global<catena_fp8_e4m3_t>",
         "catena_mem_count<catena_fp8_e4m3_t>",
         "catena_global_from_mem<catena_fp8_e4m3_t>",
-        "catena_bf16_add(",
+        " + catena_bf16_to_f32(",
         "__global__ void",
     ] {
         assert!(module.source.contains(expected), "missing {expected}");

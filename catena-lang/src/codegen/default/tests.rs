@@ -559,21 +559,9 @@ fn launch_captures_values_and_emits_both_dialects() {
 }
 
 #[test]
-fn new_numeric_primitives_lower_with_erased_evidence() {
+fn integer_conversion_and_ceil_div_lower() {
     let templates = BTreeMap::new();
     let mut l = lowerer(&templates);
-    for op in ["exp", "sqrt", "rsqrt"] {
-        let result = l
-            .lower_operation(
-                &format!("stdlib.numeric.{op}"),
-                vec![value(scalar("f32"), "x"), Value::erased(proof())],
-                &[scalar("f32")],
-            )
-            .unwrap();
-        assert_eq!(result.len(), 1);
-    }
-    l.lower_operation("stdlib.numeric.floating.f32", vec![], &[proof()])
-        .unwrap();
     l.lower_operation(
         "stdlib.numeric.u32_to_f32",
         vec![value(scalar("u32"), "x")],

@@ -18,20 +18,6 @@ pub(super) fn lower(
     }
     let ty = single_output(outputs)?;
     let args = runtime_args(args);
-    if op == "cuda.math.exp-f32" {
-        if args.len() != 1
-            || runtime(&args[0].ty)? != Some(CType::F32)
-            || runtime(&ty)? != Some(CType::F32)
-        {
-            return Err(invalid(
-                op,
-                "CUDA exponential requires one F32 operand and result",
-            ));
-        }
-        l.modules.cuda_intrinsics = true;
-        let result = l.emit(&ty, format!("__expf({})", expr(&args[0])?))?;
-        return results(l, outputs, vec![result]);
-    }
     if args.len() != 2
         || runtime(&args[0].ty)? != Some(CType::F32)
         || runtime(&args[1].ty)? != Some(CType::U32)
@@ -85,19 +71,5 @@ mod tests {
             .lower_operation(op, vec![value("f32"), value("u32")], &[scalar("f32")])
             .unwrap();
         assert!(lower.modules.cuda_intrinsics);
-        let exp = "cuda.math.exp-f32";
-        assert!(
-            lower
-                .lower_operation(exp, vec![value("u32")], &[scalar("f32")])
-                .is_err()
-        );
-        assert!(
-            lower
-                .lower_operation(exp, vec![], &[scalar("f32")])
-                .is_err()
-        );
-        lower
-            .lower_operation(exp, vec![value("f32")], &[scalar("f32")])
-            .unwrap();
     }
 }

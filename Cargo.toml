@@ -1,8 +1,11 @@
 [workspace]
-members = ["catena-core", "catena-cli", "catena-lang"]
-resolver = "2"
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
 
 [workspace.dependencies]
-metacat = "0.3.0"
-open-hypergraphs = "0.3.0"
-hexpr = "0.3.0"
+clap = { version = "4", features = ["derive"] }

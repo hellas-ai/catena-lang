@@ -1,3 +1,0 @@
-(theory type nat {
-  (arr stdlib.gpu.protocol.prop.ProtocolValid : 8 -> 1)
-})

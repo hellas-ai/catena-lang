@@ -1,3 +1,14 @@
-/target
-.codex
-.env
+# Lean / Lake
+.lake/
+*.olean
+*.ilean
+*.olean.server
+*.olean.private
+
+# Rust / Cargo
+target/
+**/*.rs.bk
+
+# Build output (retain the directory placeholder)
+/build/*
+!/build/.keep

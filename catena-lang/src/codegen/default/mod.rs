@@ -274,12 +274,6 @@ fn render_runtime_module(
     if modules.nvidia_nvfp4 && dialect != GpuDialect::Cuda {
         return Err(invalid("nvfp4", "NVFP4 MMA requires CUDA sm_120a"));
     }
-    if modules.nvidia_mma && dialect != GpuDialect::Cuda {
-        return Err(invalid(
-            "mma.m16n8k16",
-            "NVIDIA MMA requires CUDA (sm_80+); HIP is unsupported",
-        ));
-    }
     Ok(RuntimeModule::new(
         dialect,
         gpu::render(modules, dialect),

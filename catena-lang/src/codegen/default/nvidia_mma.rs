@@ -1,6 +1,10 @@
 //! Included only for reachable NVIDIA fragment operations/types. build.rs hashes
 //! every file under src, including this helper and its C++ source.
-pub(super) const SUPPORT: &str = include_str!("nvidia_mma.h");
+pub(super) const SUPPORT: &str = concat!(
+    include_str!("mma_sim/arithmetic.h"),
+    include_str!("nvidia_mma.h"),
+    include_str!("mma_sim/fragments.h"),
+);
 
 pub(super) const FP8_SUPPORT: &str = include_str!("nvidia_fp8_mma.h");
 
@@ -151,13 +155,10 @@ mod tests {
     }
 
     #[test]
-    fn typed_ir_rejects_swapped_layouts_missing_support_host_and_hip() {
+    fn typed_ir_rejects_swapped_layouts_missing_support_and_host() {
         let modules = module();
         assert!(render_runtime_module(&modules, GpuDialect::Cuda).is_ok());
-        let error = render_runtime_module(&modules, GpuDialect::Hip)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("requires CUDA"));
+        assert!(render_runtime_module(&modules, GpuDialect::Hip).is_ok());
         for index in 0..4 {
             let mut bad = modules.clone();
             let Instruction::If { yes, .. } = &mut bad.kernels.get_mut("kernel").unwrap().body[0]
@@ -207,7 +208,7 @@ mod tests {
             .source;
         assert!(source.contains("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32"));
         assert!(source.contains("{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%11,%12,%13};"));
-        assert!(source.contains("catena_mma_bf16_f32(a,b,acc)"));
+        assert!(source.contains("catena_mma_bf16_f32<CatenaMmaEmulate>(a,b,acc)"));
         assert!(source.contains("catena_assert(i < 4); return a.elt[i];"));
         assert!(source.contains("return {{a.bits,b.bits,c.bits,d.bits}};"));
         assert!(source.contains("return {{a.bits,b.bits}};"));
@@ -231,13 +232,19 @@ mod tests {
         use std::{fs, process::Command};
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("mma.cu");
-        fs::write(
-            &source,
-            render_runtime_module(&module(), GpuDialect::Cuda)
-                .unwrap()
-                .source,
-        )
-        .unwrap();
+        let mut text = render_runtime_module(&module(), GpuDialect::Cuda)
+            .unwrap()
+            .source;
+        text.push_str(
+            r#"
+extern "C" void instantiate(catena_mma_bf16_a_t a, catena_mma_bf16_b_t b, catena_mma_f32_acc_t c) {
+    kernel<0><<<1,32>>>(a,b,c);
+    kernel<1><<<1,32>>>(a,b,c);
+    kernel<2><<<1,32>>>(a,b,c);
+}
+"#,
+        );
+        fs::write(&source, text).unwrap();
         for fmad in ["true", "false"] {
             let ptx = dir.path().join(format!("mma-{fmad}.ptx"));
             let output = Command::new("nvcc")
@@ -257,11 +264,27 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            assert!(
-                fs::read_to_string(ptx)
-                    .unwrap()
-                    .contains("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32")
-            );
+            let ptx = fs::read_to_string(ptx).unwrap();
+            for mode in [0, 1, 2] {
+                let entry = ptx
+                    .split(".visible .entry ")
+                    .find(|entry| entry.starts_with(&format!("_Z6kernelILi{mode}E")))
+                    .unwrap_or_else(|| panic!("missing specialization {mode}"));
+                let entry = entry.split("\n}").next().unwrap();
+                if mode == 0 {
+                    assert!(entry.contains("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32"));
+                    assert!(
+                        !entry.contains("simulate"),
+                        "native ABI must not reach simulator"
+                    );
+                } else {
+                    assert!(
+                        !entry.contains("mma.sync"),
+                        "emulator must not use a tensor instruction"
+                    );
+                    assert!(entry.contains("simulate"));
+                }
+            }
         }
         let output = Command::new("nvcc")
             .args(["-std=c++17", "-arch=sm_75", "--ptx"])
@@ -372,3 +395,7 @@ int main() {{
         }
     }
 }
+
+#[cfg(test)]
+#[path = "mma_sim/tests.rs"]
+mod mma_sim;

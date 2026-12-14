@@ -12,7 +12,7 @@ static_assert(sizeof(catena_mma_f32_acc_t)==16, "MMA accumulator requires four F
 __device__ inline catena_mma_bf16_a_t catena_mma_a_pack(catena_bf16x2_t a, catena_bf16x2_t b, catena_bf16x2_t c, catena_bf16x2_t d) { return {{a.bits,b.bits,c.bits,d.bits}}; }
 __device__ inline catena_mma_bf16_b_t catena_mma_b_pack(catena_bf16x2_t a, catena_bf16x2_t b) { return {{a.bits,b.bits}}; }
 __device__ inline float catena_mma_acc_get(catena_mma_f32_acc_t a, uint32_t i) { catena_assert(i < 4); return a.elt[i]; }
-__device__ inline catena_mma_f32_acc_t catena_mma_bf16_f32(catena_mma_bf16_a_t a, catena_mma_bf16_b_t b, catena_mma_f32_acc_t c) {
+__device__ inline catena_mma_f32_acc_t catena_mma_bf16_native(catena_mma_bf16_a_t a, catena_mma_bf16_b_t b, catena_mma_f32_acc_t c) {
     catena_mma_f32_acc_t d{};
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     // Explicit PTX retains MMA arithmetic even with --fmad=false.
@@ -22,6 +22,8 @@ __device__ inline catena_mma_f32_acc_t catena_mma_bf16_f32(catena_mma_bf16_a_t a
         : "r"(a.pair[0]), "r"(a.pair[1]), "r"(a.pair[2]), "r"(a.pair[3]),
           "r"(b.pair[0]), "r"(b.pair[1]),
           "f"(c.elt[0]), "f"(c.elt[1]), "f"(c.elt[2]), "f"(c.elt[3]));
+#else
+    catena_assert(false); // HIP has no native NVIDIA MMA; enable emulation.
 #endif
     return d;
 }

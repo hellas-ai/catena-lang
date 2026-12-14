@@ -10,6 +10,12 @@ pub(super) fn render(modules: &Modules, dialect: GpuDialect) -> String {
         .filter(|f| f.uses_wmma_mma())
         .map(|f| f.symbol.as_str())
         .collect::<BTreeSet<_>>();
+    let mma_kernels = modules
+        .kernels
+        .values()
+        .filter(|f| f.uses_nvidia_bf16_mma())
+        .map(|f| f.symbol.as_str())
+        .collect::<BTreeSet<_>>();
     let mut out = super::prelude::render(dialect);
     if modules.bf16 {
         out.push_str(&super::bf16_support::render(
@@ -42,8 +48,17 @@ pub(super) fn render(modules: &Modules, dialect: GpuDialect) -> String {
                     .iter()
                     .map(|v| format!("{}* {}", v.ty.c_name(), v.name)),
             );
-            if kernel && wmma_kernels.contains(f.symbol.as_str()) {
-                out.push_str("template<bool CatenaWmmaEmulate>\n");
+            if kernel {
+                let mut modes = Vec::new();
+                if wmma_kernels.contains(f.symbol.as_str()) {
+                    modes.push("bool CatenaWmmaEmulate");
+                }
+                if mma_kernels.contains(f.symbol.as_str()) {
+                    modes.push("int CatenaMmaEmulate");
+                }
+                if !modes.is_empty() {
+                    writeln!(out, "template<{}>", modes.join(", ")).unwrap();
+                }
             }
             writeln!(
                 out,
@@ -62,7 +77,7 @@ pub(super) fn render(modules: &Modules, dialect: GpuDialect) -> String {
                     "    extern __shared__ __align__(16) unsigned char catena_shared[];\n",
                 );
             }
-            render_body(&mut out, &f.body, 1, dialect, &wmma_kernels);
+            render_body(&mut out, &f.body, 1, dialect, &wmma_kernels, &mma_kernels);
             out.push_str("}\n");
         }
     }
@@ -75,6 +90,7 @@ fn render_body(
     depth: usize,
     dialect: GpuDialect,
     wmma_kernels: &BTreeSet<&str>,
+    mma_kernels: &BTreeSet<&str>,
 ) {
     let indent = "    ".repeat(depth);
     for instruction in body {
@@ -96,7 +112,7 @@ fn render_body(
                     match a.ty {
                         CType::MmaFp8A => "catena_mma_fp8_f32",
                         CType::MmaNvfp4A => "catena_mma_nvfp4_f32",
-                        _ => "catena_mma_bf16_f32",
+                        _ => "catena_mma_bf16_f32<CatenaMmaEmulate>",
                     },
                     a.name,
                     b.name,
@@ -182,9 +198,9 @@ fn render_body(
             }
             Instruction::If { condition, yes, no } => {
                 writeln!(out, "{indent}if ({condition}) {{").unwrap();
-                render_body(out, yes, depth + 1, dialect, wmma_kernels);
+                render_body(out, yes, depth + 1, dialect, wmma_kernels, mma_kernels);
                 writeln!(out, "{indent}}} else {{").unwrap();
-                render_body(out, no, depth + 1, dialect, wmma_kernels);
+                render_body(out, no, depth + 1, dialect, wmma_kernels, mma_kernels);
                 writeln!(out, "{indent}}}").unwrap();
             }
             Instruction::For {
@@ -199,7 +215,7 @@ fn render_body(
                     index_type.c_name()
                 )
                 .unwrap();
-                render_body(out, body, depth + 1, dialect, wmma_kernels);
+                render_body(out, body, depth + 1, dialect, wmma_kernels, mma_kernels);
                 writeln!(out, "{indent}}}").unwrap();
             }
             Instruction::Launch {
@@ -209,20 +225,44 @@ fn render_body(
                 arguments,
             } => {
                 let arguments = arguments.join(", ");
+                let mut modes = Vec::new();
                 if wmma_kernels.contains(kernel.as_str()) {
                     writeln!(out, "{indent}if (catena_wmma_emulation_enabled()) {{").unwrap();
-                    writeln!(out,
-                        "{indent}    {kernel}<true><<<{grid}.blocks,{grid}.threads,{shared_bytes}>>>({arguments});"
-                    ).unwrap();
+                    modes.push("true");
+                    render_mma_launch(
+                        out,
+                        depth + 1,
+                        kernel,
+                        grid,
+                        shared_bytes,
+                        &arguments,
+                        &modes,
+                        mma_kernels,
+                    );
                     writeln!(out, "{indent}}} else {{").unwrap();
-                    writeln!(out,
-                        "{indent}    {kernel}<false><<<{grid}.blocks,{grid}.threads,{shared_bytes}>>>({arguments});"
-                    ).unwrap();
+                    modes[0] = "false";
+                    render_mma_launch(
+                        out,
+                        depth + 1,
+                        kernel,
+                        grid,
+                        shared_bytes,
+                        &arguments,
+                        &modes,
+                        mma_kernels,
+                    );
                     writeln!(out, "{indent}}}").unwrap();
                 } else {
-                    writeln!(out,
-                        "{indent}{kernel}<<<{grid}.blocks,{grid}.threads,{shared_bytes}>>>({arguments});"
-                    ).unwrap();
+                    render_mma_launch(
+                        out,
+                        depth,
+                        kernel,
+                        grid,
+                        shared_bytes,
+                        &arguments,
+                        &modes,
+                        mma_kernels,
+                    );
                 }
                 let last_error = match dialect {
                     GpuDialect::Hip => "hipGetLastError",
@@ -237,5 +277,39 @@ fn render_body(
                 .unwrap();
             }
         }
+    }
+}
+
+fn render_mma_launch(
+    out: &mut String,
+    depth: usize,
+    kernel: &str,
+    grid: &str,
+    shared_bytes: &str,
+    arguments: &str,
+    modes: &[&str],
+    mma_kernels: &BTreeSet<&str>,
+) {
+    let indent = "    ".repeat(depth);
+    let launch = |out: &mut String, indent: &str, modes: &[&str]| {
+        let specialization = if modes.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", modes.join(", "))
+        };
+        writeln!(out, "{indent}{kernel}{specialization}<<<{grid}.blocks,{grid}.threads,{shared_bytes}>>>({arguments});").unwrap();
+    };
+    if mma_kernels.contains(kernel) {
+        writeln!(out, "{indent}switch (catena_mma_emulation_mode()) {{").unwrap();
+        for (case, mode) in [("case 1", "1"), ("case 2", "2"), ("default", "0")] {
+            writeln!(out, "{indent}    {case}:").unwrap();
+            let mut selected = modes.to_vec();
+            selected.push(mode);
+            launch(out, &format!("{indent}        "), &selected);
+            writeln!(out, "{indent}        break;").unwrap();
+        }
+        writeln!(out, "{indent}}}").unwrap();
+    } else {
+        launch(out, &indent, modes);
     }
 }

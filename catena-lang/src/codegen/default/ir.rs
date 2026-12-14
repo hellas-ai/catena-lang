@@ -20,7 +20,7 @@ pub(super) enum Instruction {
         b: Variable,
         accumulator: Variable,
     },
-    /// Native NVIDIA warp MMA; callers must ensure convergence of all 32 lanes.
+    /// NVIDIA warp MMA; callers must ensure convergence of all 32 lanes.
     NvidiaMma {
         result: Variable,
         a: Variable,
@@ -75,6 +75,18 @@ pub(super) struct Function {
 }
 
 impl Function {
+    pub(super) fn uses_nvidia_bf16_mma(&self) -> bool {
+        fn contains(body: &[Instruction]) -> bool {
+            body.iter().any(|instruction| match instruction {
+                Instruction::NvidiaMma { a, .. } => a.ty == CType::MmaBf16A,
+                Instruction::If { yes, no, .. } => contains(yes) || contains(no),
+                Instruction::For { body, .. } => contains(body),
+                _ => false,
+            })
+        }
+        contains(&self.body)
+    }
+
     pub(super) fn uses_wmma_mma(&self) -> bool {
         fn contains(body: &[Instruction]) -> bool {
             body.iter().any(|instruction| match instruction {

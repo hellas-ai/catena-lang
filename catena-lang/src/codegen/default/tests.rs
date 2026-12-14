@@ -830,3 +830,156 @@ fn callback_binding_preserves_erased_captures_and_rejects_dynamic_functions() {
     function.repr = Repr::Runtime("dynamic_function".into());
     assert!(Callback::new(&function, &environment).is_err());
 }
+
+#[test]
+fn nvidia_bf16_and_wmma_specialize_independently_in_mixed_kernels() {
+    let mma_inputs = vec![
+        Variable {
+            name: "a".into(),
+            ty: CType::MmaBf16A,
+        },
+        Variable {
+            name: "b".into(),
+            ty: CType::MmaBf16B,
+        },
+        Variable {
+            name: "c".into(),
+            ty: CType::MmaF32Acc,
+        },
+    ];
+    let mma = Instruction::NvidiaMma {
+        result: Variable {
+            name: "d".into(),
+            ty: CType::MmaF32Acc,
+        },
+        a: mma_inputs[0].clone(),
+        b: mma_inputs[1].clone(),
+        accumulator: mma_inputs[2].clone(),
+    };
+    let wmma_inputs = vec![
+        Variable {
+            name: "wa".into(),
+            ty: CType::WmmaBf16x16,
+        },
+        Variable {
+            name: "wb".into(),
+            ty: CType::WmmaBf16x16,
+        },
+        Variable {
+            name: "wc".into(),
+            ty: CType::WmmaF32x8,
+        },
+    ];
+    let wmma = Instruction::WmmaMma {
+        result: Variable {
+            name: "wd".into(),
+            ty: CType::WmmaF32x8,
+        },
+        a: wmma_inputs[0].clone(),
+        b: wmma_inputs[1].clone(),
+        accumulator: wmma_inputs[2].clone(),
+    };
+    let nested = |body| Instruction::For {
+        index: "i".into(),
+        index_type: CType::U32,
+        end: "2".into(),
+        body: vec![Instruction::If {
+            condition: "true".into(),
+            yes: body,
+            no: vec![],
+        }],
+    };
+    let mut modules = Modules {
+        bf16: true,
+        wmma: true,
+        nvidia_mma: true,
+        ..Default::default()
+    };
+    modules.kernels.insert(
+        "mma_only".into(),
+        Function {
+            symbol: "mma_only".into(),
+            inputs: mma_inputs.clone(),
+            outputs: vec![],
+            body: vec![nested(vec![mma.clone()])],
+        },
+    );
+    modules.kernels.insert(
+        "mixed".into(),
+        Function {
+            symbol: "mixed".into(),
+            inputs: mma_inputs.into_iter().chain(wmma_inputs).collect(),
+            outputs: vec![],
+            body: vec![nested(vec![wmma, mma])],
+        },
+    );
+    modules.kernels.insert(
+        "fragment_only".into(),
+        Function {
+            symbol: "fragment_only".into(),
+            inputs: vec![],
+            outputs: vec![],
+            body: vec![Instruction::Let(
+                Variable {
+                    name: "z".into(),
+                    ty: CType::MmaF32Acc,
+                },
+                "{}".into(),
+            )],
+        },
+    );
+    let launch = |name: &str| Instruction::Launch {
+        kernel: name.into(),
+        grid: "grid".into(),
+        shared_bytes: "0".into(),
+        arguments: match name {
+            "mma_only" => vec!["a", "b", "c"],
+            "mixed" => vec!["a", "b", "c", "wa", "wb", "wc"],
+            _ => vec![],
+        }
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+    };
+    modules.functions.insert(
+        "host".into(),
+        Function {
+            symbol: "host".into(),
+            inputs: vec![],
+            outputs: vec![],
+            body: vec![nested(vec![
+                launch("mma_only"),
+                launch("mixed"),
+                launch("fragment_only"),
+            ])],
+        },
+    );
+    for dialect in [GpuDialect::Hip, GpuDialect::Cuda] {
+        let source = render_runtime_module(&modules, dialect).unwrap().source;
+        assert_eq!(
+            source.matches("template<int CatenaMmaEmulate>\n").count(),
+            1
+        );
+        assert_eq!(
+            source
+                .matches("template<bool CatenaWmmaEmulate, int CatenaMmaEmulate>\n")
+                .count(),
+            1
+        );
+        assert!(source.contains("catena_wmma_mma<CatenaWmmaEmulate>(wa,wb,wc)"));
+        assert!(source.contains("catena_mma_bf16_f32<CatenaMmaEmulate>(a,b,c)"));
+        for mode in [0, 1, 2] {
+            assert!(source.contains(&format!(
+                "mma_only<{mode}><<<grid.blocks,grid.threads,0>>>(a, b, c)"
+            )));
+            for wmma in ["true", "false"] {
+                assert!(source.contains(&format!(
+                    "mixed<{wmma}, {mode}><<<grid.blocks,grid.threads,0>>>(a, b, c, wa, wb, wc)"
+                )));
+            }
+        }
+        assert!(source.contains("fragment_only<<<grid.blocks,grid.threads,0>>>()"));
+        assert!(!source.contains("fragment_only<0>"));
+        assert!(!source.contains("fragment_only<true"));
+    }
+}

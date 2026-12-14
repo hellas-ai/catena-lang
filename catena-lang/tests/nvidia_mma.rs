@@ -41,11 +41,17 @@ fn declarations_lower_through_a_real_kernel_launch() -> anyhow::Result<()> {
         cuda.source
             .contains("catena_mma_f32_acc_t{{0.0f,0.0f,0.0f,0.0f}}")
     );
-    assert_eq!(cuda.source.matches("= catena_mma_bf16_f32(").count(), 2);
+    assert_eq!(
+        cuda.source
+            .matches("= catena_mma_bf16_f32<CatenaMmaEmulate>(")
+            .count(),
+        2
+    );
     assert!(cuda.source.contains("catena_mma_acc_get("));
     assert!(!cuda.source.contains("CatenaWmmaEmulate"));
-    let error = build(&source, GpuDialect::Hip).unwrap_err().to_string();
-    assert!(error.contains("NVIDIA MMA requires CUDA"), "{error}");
+    let hip = build(&source, GpuDialect::Hip)?;
+    assert!(hip.source.contains("catena_mma_bf16_f32<CatenaMmaEmulate>"));
+    assert!(hip.source.contains("switch (catena_mma_emulation_mode())"));
     Ok(())
 }
 

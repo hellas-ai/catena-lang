@@ -14,10 +14,11 @@ are distinct device values, each wrapped in `val` at the Hex interface.
 | `mma.m16n8k16.bf16-f32` | A, B, accumulator | Accumulator |
 
 Accumulator access checks `index < 4`, including dynamic indices. Host execution
-and HIP compilation are rejected. CUDA device compilation below `sm_80` reports
-an error. There is no software fallback. Explicit PTX preserves MMA arithmetic
-when surrounding compilation uses `--fmad=false`. The existing AMD WMMA and its
-emulator are separate primitives; `CATENA_WMMA_EMULATE` does not affect this API.
+is rejected. CUDA device compilation below `sm_80` reports an error. Native CUDA
+uses explicit PTX, preserving MMA arithmetic with `--fmad=false`. A portable
+integer emulator is available on CUDA and HIP through `CATENA_MMA_EMULATE`.
+The existing AMD WMMA and its emulator are separate primitives;
+`CATENA_WMMA_EMULATE` does not affect this API.
 
 Packing preserves PTX operand register order. `bf16x2.pack` places its first
 argument in the low 16 bits. For lane `l`, define `g=l/4` and `t=l%4`:
@@ -37,8 +38,55 @@ row `g+8*(i/2)` and column `2*t+i%2`. See NVIDIA's
 
 Callers must ensure all 32 lanes participate convergently in each MMA. Compiler
 structural validation does not prove convergence. Shared-memory staging requires
-the caller's usual synchronization barriers. Arithmetic has no cross-vendor
-bitwise reproducibility guarantee.
+the caller's usual synchronization barriers. Select the same emulation profile
+on each backend for reproducible MMA results; other operations in a model retain
+their own numerical behavior.
+
+## BF16 MMA emulation
+
+Set `CATENA_MMA_EMULATE` when **running** a compiled model:
+
+| Value | BF16 MMA implementation |
+| --- | --- |
+| Unset, `0`, empty, unrecognized values | Existing native CUDA instruction |
+| `1` | Emulation matching the current CUDA device; Hopper/Blackwell on HIP |
+| `ampere-ada` | Emulation with two 8-product groups, F=24, zero exponent −132 |
+| `hopper-blackwell` | Emulation with one 16-product group, F=25, zero exponent −133 |
+
+For example, `CATENA_MMA_EMULATE=1` enables the fallback on a CUDA model.
+Use `CATENA_MMA_EMULATE=hopper-blackwell` on both HIP and CUDA to select the
+same arithmetic explicitly. `1` queries the current CUDA device at each affected
+launch: compute capability 8.x selects Ampere/Ada; 9.x and newer select
+Hopper/Blackwell. This uses the execution device, not `__CUDA_ARCH__`, so an
+sm_80 PTX module JIT-compiled on Blackwell selects Blackwell arithmetic.
+On HIP, the native NVIDIA instruction is unavailable; enable emulation or the
+native path traps. FP8 and NVFP4 MMA remain native CUDA-only operations and are
+unaffected by this variable.
+
+Like WMMA, host dispatch reads the environment at each launch and selects a
+kernel specialization. Native kernels cannot reach the simulator or inherit its
+call ABI/spill requirements. Kernels containing both WMMA and BF16 MMA specialize
+both choices independently; fragment-only and FP8/NVFP4 kernels do not gain a
+BF16 emulation switch. Cached/loaded modules can switch modes without rebuilding;
+coordinate process environment changes when launching from multiple threads.
+Public Hex types, PTX fragment layout, and runtime ABI are unchanged.
+
+The implementation in `catena-lang/src/codegen/default/mma_sim/` is derived from
+`sim/rdna35_wmma/mma_bf16.hpp`, including the measured correction that underflowed
+zero results are +0. BF16 and FP32 input/output subnormals are retained; negative
+nonzero subnormals retain their sign. Each group forms exact products, aligns
+unnormalized significands, truncates each aligned term toward zero, sums in signed
+64-bit integers, and truncates the group result to FP32. Zero terms participate
+in the maximum alignment exponent. NaNs and invalid infinity operations produce
+canonical FP32 `0x7fffffff`; overflow produces signed infinity. The path uses no
+floating-point arithmetic, tensor instruction, native dot intrinsic, or CPU round
+trip. Width-32 shuffles gather A/B vectors for each lane's four output elements;
+multiple subgroups and multidimensional thread blocks are supported.
+
+These are empirical architecture profiles, not an ISA-wide numerical guarantee.
+Strict native parity has been measured on the RTX 5050 Laptop GPU (sm_120).
+Other NVIDIA devices need their own hardware comparison, and HIP execution needs
+validation on an AMD machine. No throughput guarantee is made for the fallback.
 
 ## NVIDIA NVFP4 MMA
 
@@ -78,7 +126,7 @@ cargo test --offline --locked -p catena-lang --test nvidia_mma
 ```
 
 These cover declarations through a real launch, type mapping, pack order,
-accumulator bounds, structural validation, backend rejection, PTX source and
+accumulator bounds, structural validation, HIP emulation emission, PTX source and
 conditional support emission. The CPU fragment check only executes packing and
 access, not MMA arithmetic. `build.rs` fingerprints the new helpers automatically
 because it hashes every source file under `src` and `stdlib`.
@@ -107,3 +155,59 @@ zero/nonzero initial accumulators, one/three K steps, four warps per block and a
 partial final block. Results use a double reference and absolute/relative
 tolerances. These compiler and harness checks do not measure model performance;
 representative model kernels still require their own profiling.
+
+## Strict emulation validation
+
+CPU validation of both arithmetic profiles (C++17 compiler, no GPU SDK needed):
+
+```sh
+cargo test --offline --locked -p catena-lang --lib nvidia_mma::mma_sim::cpu_stress -- --nocapture
+```
+
+CUDA validation through the generated primitive and actual host environment
+dispatch, including an independent inline-PTX hardware oracle:
+
+```sh
+CATENA_MMA_TEST_ARCH=sm_120a CATENA_MMA_TEST_DIR=/tmp/catena-mma-cuda \
+cargo test --offline --locked -p catena-lang --lib \
+  nvidia_mma::mma_sim::cuda_stress -- --ignored --nocapture
+```
+
+Use the actual GPU architecture. The same test with `CATENA_MMA_TEST_ARCH=sm_80`
+checks execution-device profile selection through PTX JIT on newer GPUs.
+For HIP, use `nvidia_mma::mma_sim::hip_stress` with e.g.
+`CATENA_MMA_TEST_ARCH=gfx1151`; it compares both profiles with CPU results and
+reports no native NVIDIA hardware verification.
+
+Tests run the production fragment gather and generated launch dispatch, comparing
+raw FP32 bits (including NaN payload/sign and zero signs) against CPU integer
+arithmetic and an independent FP64 alignment reference. CUDA additionally checks
+native hardware against the matching arithmetic profile; the other profile is
+checked against CPU references, without claiming native equivalence. Coverage:
+
+- Fixed underflow zero-sign, negative subnormal, NaN, overflow, alignment-bit,
+  grouping, and independently known lane-mapping goldens.
+- All 485,537 representative special-value combinations, all BF16 encodings in
+  both multiplicand roles with eight partner values, and alignment boundaries.
+- Seeded bounded, raw-bit, cancellation, and exponent-boundary random tiles.
+- Three/seventeen dependent updates, multiple warps, and a partial final block.
+- In one loaded module, repeated unset/`1`/`0`/invalid/empty/`01`/`true`/explicit
+  profile changes, checked with 1D, 2D, and 3D block shapes.
+
+`CXX`, `NVCC`, and `HIPCC` choose compiler executables. `CATENA_MMA_TEST_TRIALS`
+(default 1000 tiles/family), `CATENA_MMA_TEST_SEED` (20261210),
+`CATENA_MMA_TEST_BATCH` (128), and `CATENA_MMA_TEST_DIR` configure the corpus and
+artifacts. `CATENA_MMA_TEST_BUILD_ONLY=1` compiles without GPU execution;
+`CATENA_MMA_TEST_REPLAY=/absolute/path/to/tile.txt` replays the saved model/tile
+and recurrence count. Failures save all raw A/B/C bits. Reports record the full
+production-source fingerprint, seeds, device, unique comparison counts, and
+native hardware coverage. Mode/geometry reruns are not counted as new positions.
+
+The RTX 5050 sm_120a run passed 25,202,304 strict native output comparisons with
+1000 random tiles per family. Both profiles passed GPU/CPU reference comparisons;
+only Hopper/Blackwell was checked against native hardware on this device. The
+sm_80 build JIT-running on the same GPU passed the same checks, including `1`
+selecting Blackwell arithmetic; corpus/output fingerprints match between builds.
+HIP compilation/execution remains unverified on this host because hipcc is absent.
+The PTX compiler test also checks that native kernels have no simulator call and
+emulated kernels contain no MMA instruction with `--fmad=true` and `false`.

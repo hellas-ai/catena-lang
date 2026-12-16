@@ -75,10 +75,12 @@ pub(super) struct Function {
 }
 
 impl Function {
-    pub(super) fn uses_nvidia_bf16_mma(&self) -> bool {
+    pub(super) fn uses_emulatable_nvidia_mma(&self) -> bool {
         fn contains(body: &[Instruction]) -> bool {
             body.iter().any(|instruction| match instruction {
-                Instruction::NvidiaMma { a, .. } => a.ty == CType::MmaBf16A,
+                Instruction::NvidiaMma { a, .. } => {
+                    matches!(a.ty, CType::MmaBf16A | CType::MmaFp8A)
+                }
                 Instruction::If { yes, no, .. } => contains(yes) || contains(no),
                 Instruction::For { body, .. } => contains(body),
                 _ => false,

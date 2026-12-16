@@ -60,7 +60,7 @@ __device__ inline catena_mma_f32_acc_t catena_mma_bf16_f32(
 inline int catena_mma_emulation_mode() {
     const char* value = getenv("CATENA_MMA_EMULATE");
     if (!value) return 0;
-    if (strcmp(value,"ampere-ada") == 0) return 1;
+    if (strcmp(value,"ampere-ada") == 0 || strcmp(value,"ada") == 0) return 1;
     if (strcmp(value,"hopper-blackwell") == 0) return 2;
     if (strcmp(value,"1") != 0) return 0;
 #if defined(__CUDACC__) && !defined(__HIPCC__)

@@ -55,10 +55,7 @@ fn validate_body(
                     ));
                 }
                 if a.ty == CType::MmaFp8A && !modules.nvidia_fp8_mma {
-                    return Err(error(
-                        function,
-                        "FP8 MMA requires native FP8 module support",
-                    ));
+                    return Err(error(function, "FP8 MMA requires FP8 module support"));
                 }
                 if result.ty != CType::MmaF32Acc
                     || accumulator.ty != CType::MmaF32Acc

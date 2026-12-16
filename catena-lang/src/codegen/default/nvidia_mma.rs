@@ -6,7 +6,11 @@ pub(super) const SUPPORT: &str = concat!(
     include_str!("mma_sim/fragments.h"),
 );
 
-pub(super) const FP8_SUPPORT: &str = include_str!("nvidia_fp8_mma.h");
+pub(super) const FP8_SUPPORT: &str = concat!(
+    include_str!("mma_sim/fp8_arithmetic.h"),
+    include_str!("nvidia_fp8_mma.h"),
+    include_str!("mma_sim/fp8_fragments.h"),
+);
 
 #[cfg(test)]
 mod tests {
@@ -399,3 +403,7 @@ int main() {{
 #[cfg(test)]
 #[path = "mma_sim/tests.rs"]
 mod mma_sim;
+
+#[cfg(test)]
+#[path = "mma_sim/fp8_tests.rs"]
+mod fp8_sim;

@@ -1,6 +1,22 @@
-//! CUDA's E4M3 storage and conversion APIs work on host and device, including
-//! sm_80. Native FP8 tensor-core instructions are a separate capability.
-pub(super) fn render(bf16: bool) -> String {
+//! E4M3 storage/conversion on CUDA and HIP. Native tensor instructions are separate.
+use crate::runtime::GpuDialect;
+pub(super) fn render(dialect: GpuDialect, bf16: bool) -> String {
+    if dialect == GpuDialect::Hip {
+        let mut source = [include_str!("fp8_portable.h"), include_str!("fp8_hip.h")].concat();
+        if bf16 {
+            source.push_str(
+                r#"
+__host__ __device__ inline catena_fp8_e4m3_t catena_fp8_e4m3_from_bf16(catena_bf16_t value) {
+    return catena_fp8_e4m3_from_f32(catena_bf16_to_f32(value));
+}
+__host__ __device__ inline catena_bf16_t catena_fp8_e4m3_to_bf16(catena_fp8_e4m3_t value) {
+    return catena_u16_bitcast_bf16(uint16_t(catena_fp8_portable::to_f32_bits(value.bits)>>16));
+}
+"#,
+            );
+        }
+        return source;
+    }
     let mut source = String::from(
         r#"#include <cuda_fp8.h>
 typedef __nv_fp8_e4m3 catena_fp8_e4m3_t;
@@ -186,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn memory_only_modules_track_support_and_reject_hip() {
+    fn memory_only_modules_track_support_on_cuda_and_hip() {
         let modules = memory_module();
         assert!(modules.fp8 && !modules.bf16);
         let source = render_runtime_module(&modules, GpuDialect::Cuda)
@@ -196,15 +212,45 @@ mod tests {
         assert!(source.contains("catena_shared_view<catena_fp8_e4m3_t>"));
         assert!(source.contains("__syncthreads();"));
         assert!(!source.contains("catena_bf16"));
-        assert!(
-            render_runtime_module(&modules, GpuDialect::Hip)
-                .unwrap_err()
-                .to_string()
-                .contains("E4M3 requires CUDA")
-        );
+        let hip = render_runtime_module(&modules, GpuDialect::Hip)
+            .unwrap()
+            .source;
+        assert!(hip.contains("catena_shared_view<catena_fp8_e4m3_t>"));
+        assert!(!hip.contains("cuda_fp8.h"));
         let mut bad = modules;
         bad.fp8 = false;
         assert!(validate::validate(&bad).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires CUDA toolkit nvcc; host-only comparison with CUDA FP8 SDK, no GPU required"]
+    fn portable_conversion_matches_cuda_sdk() {
+        use std::{fs, process::Command};
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("conversion.cu");
+        fs::write(
+            &source,
+            format!(
+                "#include <cstdint>\n#include <initializer_list>\n{}\n{}",
+                include_str!("fp8_portable.h"),
+                include_str!("fp8_portable_test.cu")
+            ),
+        )
+        .unwrap();
+        let binary = directory.path().join("conversion");
+        let built = Command::new("nvcc")
+            .args(["-O2", "-std=c++17"])
+            .arg(source)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        assert!(Command::new(binary).status().unwrap().success());
     }
 
     #[test]

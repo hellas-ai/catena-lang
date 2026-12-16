@@ -1,9 +1,17 @@
+mod cli;
+mod commands;
+mod files;
+mod handlers;
+mod lean;
+
 use clap::Parser;
 
-#[derive(Parser)]
-#[command(version, about)]
-struct Cli {}
-
-fn main() {
-    let _cli = Cli::parse();
+fn main() -> std::process::ExitCode {
+    match commands::run(cli::Cli::parse().command) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }

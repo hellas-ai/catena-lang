@@ -71,7 +71,11 @@ dependencies = [
 name = "catena-cli"
 version = "0.1.0"
 dependencies = [
+ "catena-core",
+ "catena-lean-core",
  "clap",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

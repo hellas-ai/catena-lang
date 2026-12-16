@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[command(
     name = "catena",
     version,
-    about = "Export, verify, and generate code for Catena programs"
+    about = "Export, verify, generate code, and run Catena programs"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -23,6 +23,11 @@ pub enum Command {
     Verify(VerifyArgs),
     /// Generate CUDA/HIP source or module JSON using the bundled core
     Codegen(CodegenArgs),
+    /// Compile and execute a generated CUDA/HIP module
+    Runtime {
+        #[command(subcommand)]
+        command: RuntimeCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -105,6 +110,9 @@ pub struct CodegenArgs {
     /// Emit the complete generated module, including source and ABI metadata
     #[arg(long)]
     pub json: bool,
+    /// Write meta.json and a separate source file to a new directory
+    #[arg(long, conflicts_with_all = ["output", "json"])]
+    pub output_dir: Option<PathBuf>,
     #[command(flatten)]
     pub output: OutputArgs,
 }
@@ -140,6 +148,25 @@ mod tests {
     }
 
     #[test]
+    fn folder_output_conflicts_with_file_output_and_json() {
+        let base = [
+            "catena",
+            "codegen",
+            "p.ndjson",
+            "--program",
+            "P.program",
+            "--target",
+            "cuda",
+            "--allow-unverified",
+            "--output-dir",
+            "generated",
+        ];
+        assert!(Cli::try_parse_from(base).is_ok());
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--json"])).is_err());
+        assert!(Cli::try_parse_from(base.into_iter().chain(["-o", "source.cu"])).is_err());
+    }
+
+    #[test]
     fn lean_export_accepts_project_defaults_and_optional_certificate() {
         let cli = Cli::try_parse_from([
             "catena",
@@ -161,4 +188,32 @@ mod tests {
         assert!(args.certificate.is_none());
         assert!(Cli::try_parse_from(["catena", "export"]).is_err());
     }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RuntimeCommand {
+    /// Compile a trusted module and run it on a GPU
+    Run(RuntimeRunArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct RuntimeRunArgs {
+    /// Module directory produced by codegen --output-dir, or module JSON
+    pub input: PathBuf,
+    /// Source entry name; optional for a module with one entry
+    #[arg(long)]
+    pub entry: Option<String>,
+    /// JSON array of native inputs in parameter order; defaults to []
+    #[arg(long)]
+    pub inputs: Option<PathBuf>,
+    /// Override nvcc or hipcc
+    #[arg(long)]
+    pub compiler: Option<PathBuf>,
+    /// Additional compiler argument (repeatable; use --compiler-arg=VALUE)
+    #[arg(long)]
+    pub compiler_arg: Vec<std::ffi::OsString>,
+    #[arg(long, default_value_t = 0)]
+    pub device: u32,
+    #[command(flatten)]
+    pub output: OutputArgs,
 }

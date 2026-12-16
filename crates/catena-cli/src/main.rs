@@ -3,6 +3,7 @@ mod commands;
 mod files;
 mod handlers;
 mod lean;
+mod module_artifact;
 
 use clap::Parser;
 

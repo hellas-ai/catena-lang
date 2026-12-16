@@ -1,6 +1,6 @@
 //! Dispatch parsed commands to their handlers.
 use crate::{
-    cli::{Command, LeanCommand},
+    cli::{Command, LeanCommand, RuntimeCommand},
     handlers,
 };
 
@@ -8,8 +8,11 @@ pub fn run(command: Command) -> catena_core::Result<()> {
     match command {
         Command::Lean {
             command: LeanCommand::Export(args),
-        } => handlers::export(args),
-        Command::Verify(args) => handlers::verify(args),
-        Command::Codegen(args) => handlers::codegen(args),
+        } => handlers::export::run(args),
+        Command::Verify(args) => handlers::verify::run(args),
+        Command::Codegen(args) => handlers::codegen::run(args),
+        Command::Runtime {
+            command: RuntimeCommand::Run(args),
+        } => handlers::runtime::run(args),
     }
 }

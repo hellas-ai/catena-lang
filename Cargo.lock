@@ -73,7 +73,9 @@ version = "0.1.0"
 dependencies = [
  "catena-core",
  "catena-lean-core",
+ "catena-runtime",
  "clap",
+ "rustix",
  "serde_json",
  "tempfile",
 ]
@@ -95,6 +97,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "catena-runtime"
+version = "0.1.0"
+dependencies = [
+ "catena-core",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

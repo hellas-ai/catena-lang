@@ -138,6 +138,29 @@ end Example
         ]))
         .is_empty()
     );
+    let directory = project.path().join("generated");
+    let folder_args = [
+        "codegen",
+        input,
+        "--program",
+        "Example.program",
+        "--certificate",
+        "Example.certificate",
+        "--target",
+        "cuda",
+        "--output-dir",
+        directory.to_str().unwrap(),
+    ];
+    assert!(success(consume(&folder_args)).is_empty());
+    let meta: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(directory.join("meta.json")).unwrap()).unwrap();
+    assert_eq!(meta["source_file"], "source.cu");
+    assert!(meta.get("source").is_none());
+    assert_eq!(
+        std::fs::read_to_string(directory.join("source.cu")).unwrap(),
+        module["source"].as_str().unwrap()
+    );
+    assert!(!consume(&folder_args).status.success());
     let rejected = consume(&[
         "codegen",
         input,

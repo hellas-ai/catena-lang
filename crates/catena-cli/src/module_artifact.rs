@@ -22,15 +22,37 @@ pub fn write(path: &Path, module: &GeneratedModule) -> Result<()> {
     bytes.push(b'\n');
     std::fs::write(staged.path().join("meta.json"), bytes)?;
     std::fs::write(staged.path().join(filename), &module.source)?;
-    // Publish the entire directory atomically without replacing even an empty directory.
-    rustix::fs::renameat_with(
+    publish_directory(staged.path(), path)?;
+    Ok(())
+}
+
+fn publish_directory(staged: &Path, path: &Path) -> Result<()> {
+    match rustix::fs::renameat_with(
         rustix::fs::CWD,
-        staged.path(),
+        staged,
         rustix::fs::CWD,
         path,
         rustix::fs::RenameFlags::NOREPLACE,
-    )?;
-    Ok(())
+    ) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if matches!(
+                error,
+                rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP
+            ) =>
+        {
+            // Some filesystems lack rename-with-no-replace. Reserve the destination
+            // exclusively, then replace our empty directory with the completed artifact.
+            // Readers may briefly see an empty directory on this fallback path.
+            std::fs::create_dir(path)?;
+            if let Err(error) = std::fs::rename(staged, path) {
+                let _ = std::fs::remove_dir(path);
+                return Err(error.into());
+            }
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub fn read(path: &Path) -> Result<GeneratedModule> {

@@ -1,21 +1,7 @@
 # Catena
 
-## Folder Structure
-
-```text
-.
-├── .github/
-│   └── workflows/    # CI workflows
-├── build/            # Generated output
-├── crates/
-│   └── catena-cli/   # Command-line interface
-├── design/           # Design notes and architecture documents
-├── AGENTS.md         # Instructions for coding agents
-└── README.md         # Project overview and repository layout
-```
-
-## Building documentation
-
-```bash
-make docs
-```
+- [Design](design/README.md): guidance to inform implementation.
+- [Crates](crates/README.md): Rust interfaces, Lean backend, and CLI.
+- Model programs and certificates:
+  - [SmolLM2](models/SmolLM2/README.md)
+  - [Qwen3](models/Qwen3/README.md)

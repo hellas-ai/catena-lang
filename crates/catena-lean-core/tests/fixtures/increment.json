@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "semantics_version": "catena-canonical-v1",
+  "status": "decoded_program",
+  "declaration": "example",
+  "ast": {
+    "parameters": [{"name": "x", "value_type": {"kind": "u64"}}],
+    "body": {
+      "kind": "seq",
+      "args": [
+        {"kind": "assign", "args": ["x", {"kind": "add", "args": [
+          {"kind": "var", "args": "x"},
+          {"kind": "lit", "args": {"kind": "u64", "args": "1"}}
+        ]}]},
+        {"kind": "ret", "args": [{"kind": "var", "args": "x"}]}
+      ]
+    }
+  }
+}

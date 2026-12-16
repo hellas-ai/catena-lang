@@ -1,0 +1,8 @@
+name = "catena_lean"
+version = "0.1.0"
+defaultTargets = ["CatenaLean"]
+
+[[lean_lib]]
+name = "CatenaLean"
+roots = ["CatenaLean", "CatenaLean.Api.FFI", "CatenaLean.Validation", "CatenaLean.Validation.Execution"]
+

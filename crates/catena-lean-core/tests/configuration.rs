@@ -1,0 +1,315 @@
+//! Backend-owned objects, full execution, and local snapshot inspection.
+use catena_core::ProgramUse;
+use catena_core::{CoreBackend, Heap, Node, Program, ProgramData, StepStatus, Structure, Value};
+use catena_lean_core::LeanCore;
+use serde_json::{Value as JsonValue, json};
+
+fn content(parameters: JsonValue, body: JsonValue) -> Vec<u8> {
+    serde_json::to_vec(&json!({"schema_version":1,"semantics_version":"catena-canonical-v1",
+        "status":"decoded_program","declaration":"opaque","ast":{"parameters":parameters,"body":body}})).unwrap()
+}
+fn materialize(s: &Structure) -> JsonValue {
+    match s.node().unwrap() {
+        Node::Scalar(value) => serde_json::to_value(value).unwrap(),
+        Node::Object(fields) => JsonValue::Object(
+            fields
+                .into_iter()
+                .map(|(k, v)| (k, materialize(&v)))
+                .collect(),
+        ),
+        Node::Sequence(children) => JsonValue::Array(children.iter().map(materialize).collect()),
+    }
+}
+#[test]
+fn full_execution_preserves_value_bits_and_unbounded_naturals() {
+    let core = LeanCore::bundled().unwrap();
+    let cases = [
+        ("u8", "255", Value::U8(255)),
+        ("u64", "18446744073709551615", Value::U64(u64::MAX)),
+        (
+            "nat",
+            "340282366920938463463374607431768211456",
+            Value::Nat("340282366920938463463374607431768211456".parse().unwrap()),
+        ),
+        ("f32", "2147483648", Value::F32(0x80000000)),
+        ("f32", "2143289345", Value::F32(0x7fc00001)),
+        ("bf16", "32705", Value::Bf16(0x7fc1)),
+    ];
+    for (kind, _bits, value) in cases {
+        let bytes = content(
+            json!([{"name":"x","value_type":{"kind":kind}}]),
+            json!({"kind":"ret","args":[{"kind":"var","args":"x"}]}),
+        );
+        let p = core.load_test_program(&bytes).unwrap();
+        let c = core
+            .machine(ProgramUse::AllowUnverified(&p))
+            .unwrap()
+            .initialize(&[value.clone()], &Heap::new())
+            .unwrap();
+        let original = c.export().unwrap();
+        let next = core
+            .machine(ProgramUse::AllowUnverified(&p))
+            .unwrap()
+            .step(&c)
+            .unwrap();
+        assert_eq!(c.export().unwrap(), original);
+        assert_eq!(next.status, StepStatus::Advanced);
+        assert_eq!(next.result, Some(vec![value]));
+        let observed = core
+            .machine(ProgramUse::AllowUnverified(&p))
+            .unwrap()
+            .step(&next.configuration)
+            .unwrap();
+        assert_eq!(observed.status, StepStatus::Halted);
+        assert_eq!(observed.steps, 0);
+        assert_eq!(
+            observed.configuration.export().unwrap(),
+            next.configuration.export().unwrap()
+        );
+        // The structural view and exported snapshot describe the same state.
+        assert_eq!(
+            materialize(&next.configuration.structure().unwrap()),
+            serde_json::from_slice::<JsonValue>(&next.configuration.export().unwrap()).unwrap()
+        );
+    }
+}
+
+#[test]
+fn restore_rejects_wrong_bindings_programs_and_thread_indices() {
+    let core = LeanCore::bundled().unwrap();
+    let p = core
+        .load_test_program(&content(json!([]), json!({"kind":"skip"})))
+        .unwrap();
+    let c = core
+        .machine(ProgramUse::AllowUnverified(&p))
+        .unwrap()
+        .initialize(&[], &Heap::new())
+        .unwrap();
+    let original: JsonValue = serde_json::from_slice(&c.export().unwrap()).unwrap();
+    for path in [
+        vec!["core_build"],
+        vec!["execution_profile", "scheduler"],
+        vec!["machine", "program"],
+        vec!["machine", "semantics_version"],
+    ] {
+        let mut modified = original.clone();
+        let mut field = &mut modified;
+        for key in path {
+            field = &mut field[key];
+        }
+        *field = json!("incompatible");
+        assert!(
+            core.machine(ProgramUse::AllowUnverified(&p))
+                .unwrap()
+                .restore(&serde_json::to_vec(&modified).unwrap())
+                .is_err()
+        );
+    }
+    let other = core
+        .load_test_program(&content(json!([]), json!({"kind":"ret","args":[]})))
+        .unwrap();
+    assert!(
+        core.machine(ProgramUse::AllowUnverified(&other))
+            .unwrap()
+            .step(&c)
+            .is_err()
+    );
+    let mut invalid = original;
+    invalid["machine"]["configuration"]["control"]["args"][1]["context"] = json!([
+        {"block_count":"1","threads_per_block":"1"}, "1", "0"
+    ]);
+    assert!(
+        core.machine(ProgramUse::AllowUnverified(&p))
+            .unwrap()
+            .restore(&serde_json::to_vec(&invalid).unwrap())
+            .is_err()
+    );
+    assert_eq!(
+        core.machine(ProgramUse::AllowUnverified(&p))
+            .unwrap()
+            .advance(&c, 0)
+            .unwrap()
+            .configuration
+            .export()
+            .unwrap(),
+        c.export().unwrap()
+    );
+}
+
+#[test]
+fn batched_execution_matches_repeated_steps_and_views_keep_values_alive() {
+    let core = LeanCore::bundled().unwrap();
+    let p = core
+        .load_test_program(include_bytes!("fixtures/increment.json"))
+        .unwrap();
+    let initial = core
+        .machine(ProgramUse::AllowUnverified(&p))
+        .unwrap()
+        .initialize(&[Value::U64(10)], &Heap::new())
+        .unwrap();
+    let batch = core
+        .machine(ProgramUse::AllowUnverified(&p))
+        .unwrap()
+        .advance(&initial, 20)
+        .unwrap();
+    let mut c = initial;
+    for _ in 0..batch.steps {
+        c = core
+            .machine(ProgramUse::AllowUnverified(&p))
+            .unwrap()
+            .step(&c)
+            .unwrap()
+            .configuration;
+    }
+    assert_eq!(c.export().unwrap(), batch.configuration.export().unwrap());
+    assert_eq!(batch.status, StepStatus::Halted);
+    assert_eq!(batch.steps, 4);
+    assert_eq!(batch.result, Some(vec![Value::U64(11)]));
+    let exported: JsonValue = serde_json::from_slice(&c.export().unwrap()).unwrap();
+    let view = c.structure().unwrap();
+    drop(c);
+    drop(batch);
+    drop(p);
+    drop(core);
+    // The view and its children own their snapshot data independently.
+    let view = match view.node().unwrap() {
+        Node::Object(fields) => fields,
+        _ => panic!("expected root object"),
+    };
+    let actual: serde_json::Map<String, JsonValue> = view
+        .into_iter()
+        .map(|(k, v)| (k, materialize(&v)))
+        .collect();
+    assert_eq!(JsonValue::Object(actual), exported);
+}
+
+#[test]
+fn foreign_backend_objects_fail_safely_and_program_clones_share_ownership() {
+    struct Foreign;
+    impl ProgramData for Foreign {
+        fn name(&self) -> &str {
+            "foreign"
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn export(&self) -> catena_core::Result<Vec<u8>> {
+            Ok(b"{}".to_vec())
+        }
+    }
+    let core = LeanCore::bundled().unwrap();
+    assert!(
+        core.machine(ProgramUse::AllowUnverified(&Program::new(Foreign)))
+            .is_err()
+    );
+    let p = core
+        .load_test_program(&content(json!([]), json!({"kind":"skip"})))
+        .unwrap();
+    let exported = p.export().unwrap();
+    let cloned = p.clone();
+    drop(p);
+    let c = core
+        .machine(ProgramUse::AllowUnverified(&cloned))
+        .unwrap()
+        .initialize(&[], &Heap::new())
+        .unwrap();
+    let restored_program = core.load_test_program(&exported).unwrap();
+    let restored = core
+        .machine(ProgramUse::AllowUnverified(&restored_program))
+        .unwrap()
+        .restore(&c.export().unwrap())
+        .unwrap();
+    assert_eq!(
+        core.machine(ProgramUse::AllowUnverified(&restored_program))
+            .unwrap()
+            .step(&restored)
+            .unwrap()
+            .status,
+        StepStatus::Advanced
+    );
+}
+
+#[test]
+fn bound_machine_replays_and_checks_only_single_transitions() {
+    let core = LeanCore::bundled().unwrap();
+    let p = core
+        .load_test_program(include_bytes!("fixtures/increment.json"))
+        .unwrap();
+    let exported = p.export().unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+    drop(p); // The machine owns its program binding, independently of this handle.
+    assert_eq!(machine.program().export().unwrap(), exported);
+    let initial = machine.initialize(&[Value::U64(10)], &Heap::new()).unwrap();
+    let first = machine.step(&initial).unwrap();
+    let replay = machine.step(&initial).unwrap();
+    assert_eq!(first.steps, 1);
+    assert_eq!(
+        first.configuration.export().unwrap(),
+        replay.configuration.export().unwrap()
+    );
+    assert!(
+        machine
+            .check_transition(&initial, &first.configuration)
+            .unwrap()
+    );
+    assert!(!machine.check_transition(&initial, &initial).unwrap());
+    let finished = machine.advance(&initial, 20).unwrap();
+    assert!(
+        !machine
+            .check_transition(&initial, &finished.configuration)
+            .unwrap()
+    );
+    assert!(
+        !machine
+            .check_transition(&finished.configuration, &finished.configuration)
+            .unwrap()
+    );
+    let restored = machine
+        .restore(&first.configuration.export().unwrap())
+        .unwrap();
+    assert!(machine.check_transition(&initial, &restored).unwrap());
+
+    let other = core
+        .load_test_program(&content(json!([]), json!({"kind":"skip"})))
+        .unwrap();
+    let other_machine = core.machine(ProgramUse::AllowUnverified(&other)).unwrap();
+    let foreign = other_machine.initialize(&[], &Heap::new()).unwrap();
+    assert!(machine.check_transition(&initial, &foreign).is_err());
+    assert!(
+        machine
+            .check_transition(&foreign, &first.configuration)
+            .is_err()
+    );
+    assert!(machine.step(&foreign).is_err());
+    assert!(!other_machine.check_transition(&foreign, &foreign).unwrap());
+}
+
+#[test]
+fn transition_validation_ignores_map_order_after_restore() {
+    let core = LeanCore::bundled().unwrap();
+    let p = core
+        .load_test_program(&content(
+            json!([
+                {"name":"z","value_type":{"kind":"u64"}},
+                {"name":"a","value_type":{"kind":"u64"}}
+            ]),
+            json!({"kind":"skip"}),
+        ))
+        .unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+    let before = machine
+        .initialize(&[Value::U64(9), Value::U64(2)], &Heap::new())
+        .unwrap();
+    let after = machine.step(&before).unwrap().configuration;
+    // Native parameter order is z,a; JSON object restoration orders it a,z.
+    let restored = machine.restore(&after.export().unwrap()).unwrap();
+    assert!(machine.check_transition(&before, &restored).unwrap());
+
+    let mut changed: JsonValue = serde_json::from_slice(&after.export().unwrap()).unwrap();
+    changed["machine"]["configuration"]["control"]["args"]["store"]["z"] =
+        json!({"kind":"u64","args":"10"});
+    let changed = machine
+        .restore(&serde_json::to_vec(&changed).unwrap())
+        .unwrap();
+    assert!(!machine.check_transition(&before, &changed).unwrap());
+}

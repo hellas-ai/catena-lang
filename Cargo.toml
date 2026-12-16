@@ -9,3 +9,6 @@ publish = false
 
 [workspace.dependencies]
 clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+overflow-checks = true

@@ -1,0 +1,12 @@
+name = "catena_models"
+version = "0.1.0"
+defaultTargets = ["Models"]
+
+[[require]]
+name = "catena_lean"
+path = "crates/catena-lean-core/lean"
+
+[[lean_lib]]
+name = "Models"
+srcDir = "models"
+roots = ["Models", "SmolLM2", "Qwen3"]

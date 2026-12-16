@@ -10,6 +10,7 @@ structure Program where
   body : Stmt
   functions : Functions := []
   context : Option ThreadContext := none
+  outputs : List ValueType := []
 
 /-- Construct the starting thread state using the supplied locals, argument memory
 bindings, and program context. This neither executes the body nor checks the

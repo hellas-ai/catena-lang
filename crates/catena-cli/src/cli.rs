@@ -214,6 +214,15 @@ pub struct RuntimeRunArgs {
     pub compiler_arg: Vec<std::ffi::OsString>,
     #[arg(long, default_value_t = 0)]
     pub device: u32,
+    /// Override the CUDA/HIP runtime library
+    #[arg(long)]
+    pub gpu_library: Option<PathBuf>,
+    /// Persistent native compilation cache directory
+    #[arg(long, conflicts_with = "no_cache")]
+    pub cache_dir: Option<PathBuf>,
+    /// Disable persistent native compilation caching
+    #[arg(long)]
+    pub no_cache: bool,
     #[command(flatten)]
     pub output: OutputArgs,
 }

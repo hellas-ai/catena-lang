@@ -1,9 +1,13 @@
 # Catena runtime
 
-- [API](src/lib.rs): native module compilation, execution, inputs, and results.
+- [API](src/lib.rs): `Runtime`, `LoadedModule`, and device memory handles.
 - [Usage](usage.md): runtime workflow, input format, and testing.
-- [Adapter](src/adapter.rs): native ABI validation and host adapter generation.
+- [ABI](src/abi.rs): typed storage and prepared libffi calls.
+- [GPU API](src/gpu.rs): independent device allocation and transfers.
+- [Errors](src/error.rs): structured loading and execution failures.
+- [Compilation cache](src/cache.rs): cached native libraries.
 - [Memory-copy program](examples/memory-copy/Program.lean): ABI arguments and parallel byte copy.
 - [Memory-copy certificate](examples/memory-copy/Certificate.lean): checked certificate, with helpers in [Proofs](examples/memory-copy/Proofs).
-- [ABI shim](examples/memory-copy/ABIShim.lean): entry signature and byte address interpretation.
 - [Check example](examples/memory-copy/check.sh): build dependencies and check the Lean program and certificate.
+- [Memory lifecycle program](examples/memory-lifecycle/Program.lean): explicit allocation/free and returned memory.
+- [Memory lifecycle certificate](examples/memory-lifecycle/Certificate.lean): lifetime and full-byte ownership proof. Build with `lake build` in that example directory.

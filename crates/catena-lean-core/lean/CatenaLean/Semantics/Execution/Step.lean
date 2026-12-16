@@ -41,6 +41,7 @@ def unfold (c : Configuration) : Except String Action := do
   | .run stmt l =>
     match stmt with
     | .skip => return done l
+    | .memAlloc .. | .memFree .. => return .stop
     | .barrier _ => return .stop
     | .assign x a =>
       let some v := eval l a | return fault

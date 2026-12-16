@@ -188,6 +188,8 @@ theorem run_direct_refines
     simp [unfold, Pure.pure, Except.pure] at transition
     cases transition
     exact ⟨heap, represented, by simpa [abstractControl] using (LocalStep.skip (fs := Stdlib.functions) (heap := heap) (s := storeState caller.store) (env := memoryEnv caller) (ctx := caller.context))⟩
+  | memAlloc name bytes next => simp [unfold, Pure.pure, Except.pure] at transition
+  | memFree name next => simp [unfold, Pure.pure, Except.pure] at transition
   | barrier label => simp [unfold, Pure.pure, Except.pure] at transition
   | parallelFor name body declarations => exact parallelFor_refines transition represented
   | write destination expression => exact write_step_refines transition represented

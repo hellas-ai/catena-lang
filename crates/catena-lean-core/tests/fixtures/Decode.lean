@@ -5,7 +5,7 @@ open CatenaLean
 
 -- Syntax coverage, deliberately not a certificate of executability.
 def parameters : List Parameter := [⟨"flag", .bool⟩, ⟨"small", .u16⟩, ⟨"word", .u32⟩,
-  ⟨"count", .u64⟩, ⟨"scalar", .f32⟩, ⟨"mem", .mem⟩]
+  ⟨"count", .u64⟩, ⟨"scalar", .f32⟩, ⟨"mem", .mem⟩, ⟨"byte", .u8⟩, ⟨"bf", .bf16⟩]
 
 def literals : List AExpr := [
   .lit (.u8 255), .lit (.u64 (2^64-1)), .lit (.u64 42),
@@ -34,7 +34,7 @@ def statements : List Stmt := [
 
 def direct : Stdlib.Program where
   parameters := parameters
-  validABI := ⟨⟨.cons true (.cons 0 (.cons 0 (.cons 0 (.cons ⟨0⟩ (.cons ⟨"mem", 0⟩ .nil)))) )⟩, by decide⟩
+  validABI := ⟨⟨(.cons true (.cons 0 (.cons 0 (.cons 0 (.cons ⟨0⟩ (.cons ⟨"mem", 0⟩ (.cons 0 (.cons ⟨0⟩ .nil))))))))⟩, by decide⟩
   body := statements.foldr Stmt.seq .skip
 
 private def helper (n : Nat) (s : Stmt) : Stmt :=

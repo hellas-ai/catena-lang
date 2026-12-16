@@ -5,6 +5,8 @@ namespace CatenaLean
 
 /-- Variables that a command may update in its current local store. -/
 def modified : Stmt → List Var
+  | .memAlloc name _ next => name :: modified next
+  | .memFree _ next => modified next
   | .skip | .write .. | .barrier .. | .ret .. | .parallelFor .. => []
   | .assign x _ | .read x _ => [x]
   | .seq a b | .ifThenElse _ a b => modified a ++ modified b
@@ -12,6 +14,7 @@ def modified : Stmt → List Var
   | .call destinations _ _ => destinations
 
 def BarrierFree : Stmt → Prop
+  | .memAlloc .. | .memFree .. => False
   | .barrier _ => False
   | .seq a b | .ifThenElse _ a b => BarrierFree a ∧ BarrierFree b
   | .whileDo _ body => BarrierFree body

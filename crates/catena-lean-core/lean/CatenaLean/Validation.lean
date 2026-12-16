@@ -190,6 +190,15 @@ def Stmt.validate (fs : Functions) (declared returns : List Parameter)
     (available : List Var) (stmt : Stmt) (domain : ExecutionDomain := .host) : Except CheckError Flow :=
   let localDeclared := declared.filter (fun p => !p.type.isHandle)
   match stmt with
+  | .memAlloc name bytes next => do
+      checkReads (localDeclared.map Parameter.name) available bytes.reads
+      requireType "allocation size" .u64 (← bytes.infer declared domain)
+      next.validate fs (⟨name, .mem⟩ :: declared.filter (·.name != name)) returns
+        (name :: available) domain
+  | .memFree name next => do
+      checkReads (localDeclared.map Parameter.name) available [name]
+      requireType "free descriptor" .mem (← (AExpr.var name).infer declared domain)
+      next.validate fs declared returns available domain
   | .parallelFor name body shared => do
       checkReads (localDeclared.map Parameter.name) available [name]
       requireType "parallelFor grid" .grid (← (AExpr.var name).infer declared)

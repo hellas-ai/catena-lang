@@ -144,6 +144,8 @@ def readShared (n : Nat) (j : Json) : Decode SharedDecl := do
   fields j ["name", "size"]
   return ⟨⟨← str (← field j "name")⟩, ← readA n (← field j "size")⟩
 def sJson : Stmt → Json
+  | .memAlloc name bytes next => tag "memAlloc" (toJson [toJson name, aJson bytes, sJson next])
+  | .memFree name next => tag "memFree" (toJson [toJson name, sJson next])
   | .skip => tag "skip"
   | .assign x a => tag "assign" (toJson [toJson x, aJson a])
   | .read x l => tag "read" (toJson [toJson x, locationJson l])
@@ -160,6 +162,8 @@ def readS : Nat → Json → Decode Stmt
   | n+1, j => do
     let (k, a) ← unpack j
     match k with
+    | "memAlloc" => let xs ← args a 3; return .memAlloc (← str xs[0]!) (← readA n xs[1]!) (← readS n xs[2]!)
+    | "memFree" => let xs ← args a 2; return .memFree (← str xs[0]!) (← readS n xs[1]!)
     | "skip" =>
       unless a == Json.null do throw "unexpected skip arguments"
       return .skip
@@ -175,11 +179,14 @@ def readS : Nat → Json → Decode Stmt
     | "parallelFor" => let xs ← args a 3; return .parallelFor (← str xs[0]!) (← readS n xs[1]!) (← (← xs[2]!.getArr?).toList.mapM (readShared n))
     | _ => throw s!"unknown statement {k}"
 def parameterJson (p : Parameter) := obj [("name", toJson p.name), ("value_type", typeJson p.type)]
-def programJson (p : Execution.Program) := obj [("parameters", toJson (p.parameters.map parameterJson)), ("body", sJson p.body)]
+def programJson (p : Execution.Program) := obj <| [("parameters", toJson (p.parameters.map parameterJson)), ("body", sJson p.body)] ++ p.outputs.toList.map (fun ts => ("outputs", toJson (ts.map typeJson)))
 def readProgram (j : Json) : Decode Execution.Program := do
-  fields j ["parameters", "body"]
+  fields j (["parameters", "body"] ++ (if (j.getObjVal? "outputs").isOk then ["outputs"] else []))
   let parameters ← (← (← field j "parameters").getArr?).toList.mapM fun p => do
     fields p ["name", "value_type"]
     return (⟨← str (← field p "name"), ← readType (← field p "value_type")⟩ : Parameter)
-  return ⟨parameters, ← readS 256 (← field j "body")⟩
+  let outputs ← match j.getObjVal? "outputs" with
+    | .error _ => Pure.pure none
+    | .ok xs => some <$> ((← xs.getArr?).toList.mapM readType)
+  return { parameters, body := ← readS 256 (← field j "body"), outputs }
 end CatenaLean.Serialization.Program

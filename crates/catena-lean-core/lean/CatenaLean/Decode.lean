@@ -1,3 +1,4 @@
+import CatenaLean.Logic.Lifetime
 import Lean
 import CatenaLean.Semantics.Execution.State
 import CatenaLean.Stdlib.Validation
@@ -177,6 +178,8 @@ def sharedDecl (e : Expr) (depth : Nat := 256) : D SharedDecl := do
 partial def statement (e : Expr) (depth : Nat := 256) : D Stmt := do
   let (n, a) ← inspect e depth
   match n with
+  | ``Stmt.memAlloc => arity n a 3; return .memAlloc (← string a[0]!) (← aexpr a[1]! (depth-1)) (← statement a[2]! (depth-1))
+  | ``Stmt.memFree => arity n a 2; return .memFree (← string a[0]!) (← statement a[1]! (depth-1))
   | ``Stmt.skip => arity n a 0; return .skip
   | ``Stmt.assign => arity n a 2; return .assign (← string a[0]!) (← aexpr a[1]! (depth-1))
   | ``Stmt.read => arity n a 2; return .read (← string a[0]!) (← location a[1]! (depth-1))
@@ -203,8 +206,12 @@ def program (env : Lean.Environment) (name : Name) : Except String Execution.Pro
   let some ci := env.find? name | throw "program declaration not found"
   unless ci.levelParams.isEmpty do throw "program must be a closed declaration"
   let action : D Execution.Program := do
-    let a ← expect (.const name []) ``Stdlib.Program.mk 3
-    return ⟨← list a[0]! (fun e => parameter e), ← statement a[1]!⟩
+    let (n, a) ← inspect (.const name []) 256
+    arity n a 4
+    let parameters ← list a[0]! (fun e => parameter e)
+    let outputs ← list a[3]! (fun e => valueType e)
+    unless n == ``Stdlib.Program.mk do throw "expected Stdlib.Program"
+    return { parameters, body := ← statement a[1]!, outputs := some outputs }
   let (p, _) ← (action env).run 100000
   Stdlib.Validation.validateCalls p.body
   return p

@@ -6,7 +6,9 @@
     "CatenaLean.Stdlib.Program",
     "CatenaLean.Stdlib.Program.toProgram",
     "CatenaLean.Stdlib.functions",
-    "CatenaLean.ABI.precondition"
+    "CatenaLean.ABI.precondition",
+    "CatenaLean.Lifetime.Certificate",
+    "CatenaLean.Lifetime.Derives"
   ],
   "always_exported_declarations": [
     "propext",

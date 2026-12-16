@@ -32,7 +32,7 @@ pub struct GeneratedFunction {
     pub source_name: String,
     pub symbol: String,
     pub inputs: Vec<Parameter>,
-    pub result_abi: String,
+    pub outputs: Vec<ValueType>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Parameter {

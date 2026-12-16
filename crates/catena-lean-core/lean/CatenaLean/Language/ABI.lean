@@ -40,8 +40,8 @@ def ABIArguments.initialState (args : ABIArguments parameters)
     (bytes : Address → BitVec 8) : InitialState :=
   ⟨args.store, ⟨args.memories.flatMap Mem.cells, bytes⟩⟩
 
-/-- Public values are bool, u16, u32, u64, f32, and mem. Grids, bytes, BF16,
-and shared handles are internal and cannot enter through the host ABI. -/
+/-- Public values are bool, u8, u16, u32, u64, f32, bf16, and mem.
+Grids and shared handles are internal. -/
 def ABIValueValid (value : Value) : Prop := value.type.isABI = true
 
 instance (value : Value) : Decidable (ABIValueValid value) := by
@@ -98,9 +98,11 @@ theorem ABIArguments.ownedResource_realizes (args : ABIArguments parameters) :
 /-- An external call returns explicitly, giving back full ownership of every
 input mem with no outstanding synchronization tokens. Mem contents and
 return values are left to the program-specific postcondition; credits are internal.
-Scalar arguments add no ownership obligations. This convention retains input buffers: it
-does not describe consuming them, borrowing them, or assigning ownership to output
-buffers. Return values have no declared ABI signature yet. -/
+Scalar arguments add no ownership obligations. At the native boundary generated
+host code transfers allocations named in memory outputs to the caller and frees
+the others. This logical postcondition establishes that all input resources have
+been recovered before that cleanup; the program declares its output ABI types
+separately. -/
 def ABI.postcondition (args : ABIArguments parameters) (result : Outcome) (heap : Heap) : Prop :=
   ∃ values, result = .returned values ∧
     ∃ (scale : PermissionScale) (owned : Resource),
@@ -109,7 +111,7 @@ def ABI.postcondition (args : ABIArguments parameters) (result : Outcome) (heap 
         ∃ byte, owned.memory address = some ⟨byte, scale.denominator⟩
 
 /-- Returning without changing the initial heap satisfies the ABI postcondition.
-Used by configuration-error branches; the caller retains all input buffers. This
+Used by configuration-error branches before native ownership transfer and cleanup. This
 only establishes the postcondition, not that any particular program returns. -/
 theorem ABI.postcondition_initial (args : ABIArguments parameters) (bytes : Address → BitVec 8)
     (values : List Value) : postcondition args (.returned values) (args.initialState bytes).heap := by

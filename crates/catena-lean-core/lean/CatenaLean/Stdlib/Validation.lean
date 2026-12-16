@@ -17,7 +17,7 @@ def validateCalls (s : Stmt) : Except String Unit := do
   match s with
   | .seq a b => validateCalls a; validateCalls b
   | .ifThenElse _ a b => validateCalls a; validateCalls b
-  | .whileDo _ b | .parallelFor _ b _ => validateCalls b
+  | .memAlloc _ _ b | .memFree _ b | .whileDo _ b | .parallelFor _ b _ => validateCalls b
   | .call dst name xs =>
     let f ← operation name
     unless dst.length == f.signature.outputs.length && xs.length == f.signature.inputs.length do

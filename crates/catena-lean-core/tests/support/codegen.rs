@@ -33,7 +33,7 @@ pub fn run_cpp(source: &str, main: &str) {
         rewritten.replace_range(start..end, &replacement);
     }
     let path = dir.path().join("generated.cpp");
-    fs::write(&path, format!("{rewritten}\n{main}")).unwrap();
+    fs::write(&path, format!("{rewritten}\n{ABORT_CHECK}\n{main}")).unwrap();
     let output = Command::new("g++")
         .args([
             "-std=c++17",
@@ -61,3 +61,20 @@ pub fn run_cpp(source: &str, main: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+const ABORT_CHECK: &str = r#"
+#include <sys/wait.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#include <signal.h>
+template<class F> void test_expect_abort(F fn) {
+    auto child=fork();
+    if(child<0) abort();
+    if(child==0) {
+        struct rlimit limit{0,0}; setrlimit(RLIMIT_CORE,&limit);
+        fn(); _exit(1);
+    }
+    int status=0;
+    if(waitpid(child,&status,0)!=child || !WIFSIGNALED(status) || WTERMSIG(status)!=SIGABRT) abort();
+}
+"#;

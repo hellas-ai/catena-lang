@@ -10,6 +10,7 @@ structure Program where
   body : Stmt
   /-- The ABI admits a call; the safety claim cannot rely on an impossible signature. -/
   validABI : ∃ args : ABIArguments parameters, args.WellFormed
+  outputs : List ValueType := []
 
 /-- Interpret the submitted body in the fixed standard-library host environment.
 Certificates use the ordinary program judgment on this interpretation. -/
@@ -18,5 +19,6 @@ def Program.toProgram (program : Program) : CatenaLean.Program where
   body := program.body
   functions := functions
   context := none
+  outputs := program.outputs
 
 end CatenaLean.Stdlib

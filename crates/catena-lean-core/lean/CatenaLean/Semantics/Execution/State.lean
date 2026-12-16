@@ -56,6 +56,7 @@ adapter does not define a separate program language. -/
 structure Program where
   parameters : List Parameter
   body : Stmt
+  outputs : Option (List ValueType) := none
 
 /-- The semantics' initial configuration. The API validates the ABI before
 calling this pure constructor. -/

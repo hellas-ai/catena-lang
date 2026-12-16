@@ -81,6 +81,7 @@ structure Receipt where
   claim : Array Expr
   checkedDeclarations : Nat
   trustedEnvironmentDeclarations : Nat
+  certificateType : String := "CatenaLean.Certification.ProgramCertificate"
 
 /-- The selected program must be closed, have the trusted Stdlib.Program type,
 and decode to the supported DSL with valid standard-library calls. -/
@@ -88,7 +89,10 @@ def checkProgramAdmissibility (artifact : CheckedExport) (program : Name) :
     Except String Execution.Program := do
   let some p := artifact.declarations.exported.constMap[program]? | throw "program declaration not found"
   unless p.levelParams.isEmpty do throw "program must be a closed declaration"
-  unless ← defeq artifact p.type (mkConst `CatenaLean.Stdlib.Program) do
+  let matchesType (name : Name) : Except String Bool :=
+    if (artifact.env.find? name).isSome then defeq artifact p.type (mkConst name) else .ok false
+  let standard ← matchesType `CatenaLean.Stdlib.Program
+  unless standard do
     throw "program must have type Stdlib.Program"
   Decode.program artifact.env program
 
@@ -101,6 +105,12 @@ def checkCertificateAdmissibility (artifact : CheckedExport) (program certificat
   unless cert.levelParams.isEmpty do throw "expected a closed certificate"
   unless cert matches .defnInfo _ | .opaqueInfo _ do throw "expected a closed definition or opaque certificate"
   let ty := cert.type
+  if ty.getAppFn == mkConst `CatenaLean.Lifetime.Certificate && ty.getAppNumArgs == 2 then
+    let a := ty.getAppArgs
+    unless ← defeq artifact (mkConst program) a[0]! do
+      throw "program does not match lifetime certificate"
+    let parameters := mkApp (mkConst `CatenaLean.Stdlib.Program.parameters) (mkConst program)
+    return #[a[0]!, mkApp (mkConst `CatenaLean.ABI.precondition) parameters, a[1]!]
   unless ty.getAppFn == mkConst `CatenaLean.Certification.ProgramCertificate && ty.getAppNumArgs == 3 do
     throw "expected a direct application of CatenaLean.Certification.ProgramCertificate"
   let a := ty.getAppArgs
@@ -122,7 +132,8 @@ def checkAdmissibility (trustedEnvironment artifact : CheckedExport) (program ce
   let executable ← checkProgramAdmissibility artifact program
   let claim ← checkCertificateAdmissibility artifact program certificate
   return (executable, ⟨matched, claim, artifact.declarations.exported.constMap.size,
-    trustedEnvironment.declarations.exported.constMap.size⟩)
+    trustedEnvironment.declarations.exported.constMap.size,
+    (artifact.declarations.exported.constMap[certificate]!).type.getAppFn.constName!.toString⟩)
 
 -- The C shim supplies immutable bytes generated alongside this native core.
 @[extern "catena_bundled_trusted_environment"]

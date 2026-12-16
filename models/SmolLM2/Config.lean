@@ -69,7 +69,8 @@ def arenaBytes (n : Nat) := 4 * (layout n).words
 
 /-- Current stage kernels are scalar: each launch gives one participant the arena. -/
 def forwardGrid : Grid := ⟨1, 1⟩
-def forwardMemory : MemoryEnv := fun x => if x = "arena" then some (.global, "arena") else none
+def forwardMemory (arena : MemRef) : MemoryEnv :=
+  fun x => if x = "arena" then some (.global, arena) else none
 
 def modelParameters : List Parameter := [⟨"arena", .mem⟩, ⟨"n", .u64⟩]
 

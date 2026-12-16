@@ -5,7 +5,7 @@ Import `Qwen3` to use `CatenaLean.Models.Qwen3.program` and
 
 Qwen3-0.6B forward computation with runtime prompt length `n` (a u64 ABI argument),
 and a runtime-owned byte arena. One `program` and one `certificate` cover every
-ABI-valid call. The host creates its grid and checks `0 < n ≤ 40960`, memory binding, and the
+ABI-valid call. The host creates its grid and checks `0 < n ≤ 40960` and the
 required arena size before launching; invalid configurations return status 1.
 
 The host launches embedding, loops over 28 decoder layers, and launches final
@@ -25,8 +25,8 @@ use wrapping `u64` arithmetic; the checked prompt bound proves that the arena si
 addressing convention. Weights, token IDs, scratch, and output contents are arbitrary;
 there is no per-length compilation, certificate, or Lean check before execution.
 
-The postcondition combines `ABI.postcondition` (full buffer ownership returned,
-no outstanding tokens) with success `[]` or error `[1]`. The proof establishes
+The postcondition combines `ABI.postcondition` (full memory resources recovered,
+no outstanding tokens) with success `[0]` or error `[1]`. The proof establishes
 safety and termination, not end-to-end numerical correctness. Loop credits are
 conservative proof-only budgets, not runtime work counters.
 

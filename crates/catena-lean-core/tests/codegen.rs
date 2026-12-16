@@ -28,7 +28,11 @@ fn parameter(name: &str, value_type: T) -> Parameter {
     }
 }
 fn program(parameters: Vec<Parameter>, body: S) -> ast::Program {
-    ast::Program { parameters, body }
+    ast::Program {
+        parameters,
+        body,
+        outputs: None,
+    }
 }
 
 #[path = "support/codegen.rs"]
@@ -38,17 +42,77 @@ fn run_cpp(source: &str, main: &str, _dialect: Dialect) {
 }
 
 #[test]
-fn scalar_semantics_and_variable_length_returns() {
+fn host_lifetimes_allocate_free_and_launch_with_existing_memory_operations() {
+    use serde_json::json;
+    let ret = json!({"kind":"ret", "args":[*var("dst")]});
+    let kernel = sequence(vec![
+        S::Call(
+            vec!["grid".into()],
+            "grid.make".into(),
+            vec![*u(1), *var("n")],
+        ),
+        S::ParallelFor(
+            "grid".into(),
+            Box::new(S::Write(
+                Location {
+                    memory: "dst".into(),
+                    index: A::Thread(ThreadField::ThreadId),
+                },
+                Box::new(A::Lit(V::U8("42".into()))),
+            )),
+            vec![],
+        ),
+    ]);
+    let host = json!({"kind":"memAlloc", "args":["scratch", *var("n"),
+        {"kind":"memFree", "args":["scratch",
+            {"kind":"memAlloc", "args":["dst", *var("n"),
+                {"kind":"ifThenElse", "args":[B::Eq(var("n"), u(0)), ret,
+                    {"kind":"seq", "args":[kernel, ret]}]}
+            ]}
+        ]}
+    ]});
+    let p = json!({"parameters":[parameter("n", T::U64)], "body":host,
+        "outputs":[T::Mem]});
+    for dialect in [Dialect::Cuda, Dialect::Hip] {
+        let module = codegen(&p, "lifetimes", dialect).unwrap();
+        let main = r#"
+#include <sys/wait.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#include <signal.h>
+int main() {
+    catena_set_next_identity(50);
+    catena_memory out{};
+    @ENTRY@(4,&out);
+    if(out.bytes!=4 || out.identity!=51 || test_frees!=1) return 1;
+    for(size_t i=0;i<4;++i) if(out.data[i]!=42) return 2;
+    cudaFree(out.data);
+    @ENTRY@(0,&out);
+    if(out.bytes || out.data || test_frees!=2) return 3;
+    // Exercise the generated GPU error handler in a child process.
+    auto child=fork();
+    if(child<0) return 4;
+    if(child==0) {
+        struct rlimit limit{0,0}; setrlimit(RLIMIT_CORE,&limit);
+        catena_gpu_check(1);
+        _exit(1);
+    }
+    int status=0;
+    if(waitpid(child,&status,0)!=child || !WIFSIGNALED(status) || WTERMSIG(status)!=SIGABRT) return 5;
+}
+"#
+        .replace("@ENTRY@", &module.functions[0].symbol);
+        run_cpp(&module.source, &main, dialect);
+    }
+}
+
+#[test]
+fn scalar_semantics_and_fixed_typed_returns() {
     let p = program(
         vec![parameter("mode", T::U64)],
         sequence(vec![
             S::Assign("x".into(), u(u64::MAX)),
             S::Assign("x".into(), Box::new(A::Add(var("x"), u(2)))),
-            S::IfThenElse(
-                Box::new(B::Eq(var("mode"), u(0))),
-                Box::new(S::Ret(vec![])),
-                Box::new(S::Skip),
-            ),
             S::Ret(vec![
                 *var("x"),
                 A::Sub(u(0), u(1)),
@@ -69,11 +133,10 @@ fn scalar_semantics_and_variable_length_returns() {
         run_cpp(
             &module.source,
             r#"
-int main(){ catena_result r{}; catena_fn_scalar(0,&r); catena_assert(r.returned&&r.count==0);catena_result_free(&r);
- catena_fn_scalar(1,&r); catena_assert(r.count==8 && r.values[0].bits==1);
- catena_assert(r.values[1].bits==UINT64_MAX); catena_assert(r.values[2].bits==11);
- catena_assert(r.values[3].bits==1);catena_assert(r.values[4].bits==1);
- catena_assert(r.values[5].bits==2147483648ULL && r.values[6].bits==32705 && r.values[7].bits==1);catena_result_free(&r);
+int main(){ uint64_t a,b,c,d,e,h; float f; uint16_t g;
+ catena_fn_scalar(1,&a,&b,&c,&d,&e,&f,&g,&h);
+ catena_assert(a==1 && b==UINT64_MAX && c==11 && d==1 && e==1);
+ catena_assert(catena_bits(f)==2147483648ULL && g==32705 && h==1);
  catena_assert(catena_bits(catena_max(catena_f32(0x80000000),0.0f))==0x80000000);
  catena_assert(catena_bits(catena_max(catena_f32(0x7fc01234),1.0f))==0x7fc01234);
 }
@@ -139,9 +202,9 @@ fn kernels_capture_snapshots_and_shared_memory() {
         run_cpp(
             &m.source,
             r#"
-int main(){uint8_t out[8]={};uint64_t n=10;catena_result r{};
- catena_fn_capture({out,8,1},n,&r);catena_assert(r.count==1&&r.values[0].bits==7);
- for(int i=0;i<8;++i)catena_assert(out[i]==10+(i+1)%4);catena_result_free(&r);}
+int main(){uint8_t out[8]={};uint64_t n=10;uint64_t r=0;
+ catena_fn_capture({out,8,1},n,&r);catena_assert(r==7);
+ for(int i=0;i<8;++i)catena_assert(out[i]==10+(i+1)%4);}
 "#,
             dialect,
         );
@@ -276,9 +339,9 @@ fn memory_identity_binding_and_host_byte_access() {
     run_cpp(
         &m.source,
         r#"
-int main(){uint8_t bytes[2]={42,0};catena_memory mem{bytes,2,1};catena_result r{};
- catena_fn_identity(mem,&r);catena_assert(bytes[1]==42&&r.values[0].bits==42);catena_result_free(&r);
- mem.identity=3;catena_fn_identity(mem,&r);catena_assert(r.values[0].bits==1);catena_result_free(&r);}
+int main(){uint8_t bytes[2]={42,0};catena_memory mem{bytes,2,1};uint64_t r=0;
+ catena_fn_identity(mem,&r);catena_assert(bytes[1]==42&&r==42);
+ mem.identity=3;catena_fn_identity(mem,&r);catena_assert(r==1);}
 "#,
         Dialect::Cuda,
     );
@@ -328,9 +391,8 @@ fn stdlib_and_float_encoding_round_trips() {
         run_cpp(
             &m.source,
             r#"
-int main(){catena_result r{};catena_fn_stdlib(&r);catena_assert(r.count==4);
- catena_assert(r.values[0].bits==0x3f800000 && r.values[1].bits==0x3f800000 && r.values[2].bits==255);
- catena_assert(catena_f32(r.values[3].bits)==255.0f);catena_result_free(&r);}
+int main(){float a,d;uint64_t b,c;catena_fn_stdlib(&a,&b,&c,&d);
+ catena_assert(catena_bits(a)==0x3f800000 && b==0x3f800000 && c==255 && d==255.0f);}
 "#,
             dialect,
         );
@@ -418,11 +480,11 @@ int main(){
   const uint64_t cols=5,k=7;std::vector<uint8_t>a(rows*k),b(k*cols),c(rows*cols,99);
   for(size_t i=0;i<a.size();++i)a[i]=uint8_t(i*17+201);
   for(size_t i=0;i<b.size();++i)b[i]=uint8_t(i*13+129);
-  catena_result r{};catena_memory av{a.data(),a.size(),1},bv{b.data(),b.size(),2},cv{c.data(),c.size(),3};
-  catena_fn_matmul(av,bv,cv,rows,cols,k,tile,&r);catena_assert(r.returned&&r.count==0);catena_result_free(&r);
+  uint64_t r=0;catena_memory av{a.data(),a.size(),1},bv{b.data(),b.size(),2},cv{c.data(),c.size(),3};
+  catena_fn_matmul(av,bv,cv,rows,cols,k,tile,&r);catena_assert(r==0);
   for(uint64_t i=0;i<rows;++i)for(uint64_t j=0;j<cols;++j){uint8_t sum=0;for(uint64_t q=0;q<k;++q)sum=uint8_t(sum+a[i*k+q]*b[q*cols+j]);catena_assert(c[i*cols+j]==sum);}
-  catena_fn_matmul(av,bv,cv,rows,cols,k,0,&r);catena_assert(r.count==1&&r.values[0].bits==1);catena_result_free(&r);
-  catena_fn_matmul(av,bv,cv,UINT64_MAX,UINT64_MAX,UINT64_MAX,UINT64_MAX,&r);catena_assert(r.count==1&&r.values[0].bits==1);catena_result_free(&r);
+  catena_fn_matmul(av,bv,cv,rows,cols,k,0,&r);catena_assert(r==1);
+  catena_fn_matmul(av,bv,cv,UINT64_MAX,UINT64_MAX,UINT64_MAX,UINT64_MAX,&r);catena_assert(r==1);
  }
 }
 "#,
@@ -445,17 +507,15 @@ fn public_abi_types_roundtrip_and_internal_types_are_rejected() {
         let m = codegen(&p, "abi", dialect).unwrap();
         run_cpp(
             &m.source,
-            r#"int main(){catena_result r{};
-            catena_fn_abi(1,UINT16_MAX,UINT32_MAX,UINT64_MAX,catena_f32(0x7fc01234),&r);
-            catena_assert(r.count==5 && r.values[0].kind==8 && r.values[0].bits==1);
-            catena_assert(r.values[1].kind==9 && r.values[1].bits==UINT16_MAX);
-            catena_assert(r.values[2].kind==10 && r.values[2].bits==UINT32_MAX);
-            catena_assert(r.values[3].bits==UINT64_MAX && r.values[4].bits==0x7fc01234);
-            catena_result_free(&r);}"#,
+            r#"int main(){uint8_t a;uint16_t b;uint32_t c;uint64_t d;float e;
+            uint32_t bits=0x7fc01234; float input; memcpy(&input,&bits,4);
+            catena_fn_abi(1,UINT16_MAX,UINT32_MAX,UINT64_MAX,input,&a,&b,&c,&d,&e);
+            memcpy(&bits,&e,4);
+            catena_assert(a==1 && b==UINT16_MAX && c==UINT32_MAX && d==UINT64_MAX && bits==0x7fc01234);}"#,
             dialect,
         );
     }
-    for t in [T::U8, T::Bf16, T::Grid, T::Shared] {
+    for t in [T::Grid, T::Shared] {
         assert!(
             codegen(
                 &program(vec![parameter("internal", t)], S::Ret(vec![])),
@@ -466,8 +526,6 @@ fn public_abi_types_roundtrip_and_internal_types_are_rejected() {
         );
     }
     for v in [
-        V::U8("0".into()),
-        V::Bf16("0".into()),
         V::Grid(ast::Grid {
             block_count: "1".into(),
             threads_per_block: "1".into(),
@@ -509,10 +567,10 @@ fn added_integer_widths_preserve_wrapping_arithmetic() {
         run_cpp(
             &m.source,
             &format!(
-                r#"int main(){{catena_result r{{}};
-            catena_fn_width(UINT64_C({limit}),&r);
-            catena_assert(r.values[0].bits==0 && r.values[1].bits==1);
-            catena_assert(r.values[2].bits==UINT64_C({limit}));catena_result_free(&r);}}"#
+                r#"int main(){{uint{width}_t a,b;uint64_t c;
+            catena_fn_width(UINT64_C({limit}),&a,&b,&c);
+            catena_assert(a==0 && b==1 && c==UINT64_C({limit}));}}"#,
+                width = if limit == 65535 { 16 } else { 32 }
             ),
             Dialect::Cuda,
         );
@@ -533,13 +591,15 @@ fn machine_arithmetic_matches_modulo_and_checked_sizes_return_status() {
     );
     let m = codegen(&p, "words", Dialect::Cuda).unwrap();
     assert!(!m.source.contains("catena_nat"));
-    let mut main = String::from("int main(){catena_result r{};\n");
+    let mut main = String::from("int main(){uint64_t r[5]={};\n");
     let mut seed = u64::MAX;
     for _ in 0..64 {
         let x = seed;
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         let y = seed | 1;
-        main += &format!("catena_fn_words(UINT64_C({x}),UINT64_C({y}),&r);\n");
+        main += &format!(
+            "catena_fn_words(UINT64_C({x}),UINT64_C({y}),&r[0],&r[1],&r[2],&r[3],&r[4]);\n"
+        );
         for (i, expected) in [
             x.wrapping_add(y),
             x.wrapping_sub(y),
@@ -550,9 +610,9 @@ fn machine_arithmetic_matches_modulo_and_checked_sizes_return_status() {
         .iter()
         .enumerate()
         {
-            main += &format!("catena_assert(r.values[{i}].bits==UINT64_C({expected}));\n");
+            main += &format!("catena_assert(r[{i}]==UINT64_C({expected}));\n");
         }
-        main += "catena_result_free(&r);\n";
+        main += "\n";
     }
     main += "}";
     run_cpp(&m.source, &main, Dialect::Cuda);
@@ -574,12 +634,286 @@ fn machine_arithmetic_matches_modulo_and_checked_sizes_return_status() {
     let m = codegen(&p, "size", Dialect::Cuda).unwrap();
     run_cpp(
         &m.source,
-        r#"int main(){uint8_t bytes[4]={};catena_result r{};
-        catena_fn_size({bytes,4,1},1,&r);catena_assert(r.returned&&r.values[0].bits==0);catena_result_free(&r);
-        catena_fn_size({nullptr,0,1},0,&r);catena_assert(r.returned&&r.values[0].bits==0);catena_result_free(&r);
-        catena_fn_size({nullptr,0,1},UINT64_C(1)<<62,&r);catena_assert(r.returned&&r.values[0].bits==1);catena_result_free(&r);
-        catena_fn_size({bytes,4,1},2,&r);catena_assert(r.returned&&r.values[0].bits==1);catena_result_free(&r);
+        r#"int main(){uint8_t bytes[4]={};uint64_t r=0;
+        catena_fn_size({bytes,4,1},1,&r);catena_assert(r==0);
+        catena_fn_size({nullptr,0,1},0,&r);catena_assert(r==0);
+        catena_fn_size({nullptr,0,1},UINT64_C(1)<<62,&r);catena_assert(r==1);
+        catena_fn_size({bytes,4,1},2,&r);catena_assert(r==1);
     }"#,
         Dialect::Cuda,
+    );
+}
+
+#[test]
+fn rejects_inconsistent_or_missing_host_outputs() {
+    let mut p = program(
+        vec![],
+        S::IfThenElse(
+            Box::new(B::Lit(true)),
+            Box::new(S::Ret(vec![*u(0)])),
+            Box::new(S::Ret(vec![])),
+        ),
+    );
+    assert!(codegen(&p, "mismatch", Dialect::Cuda).is_err());
+    p.outputs = Some(vec![T::U64]);
+    p.body = S::Skip;
+    assert!(codegen(&p, "fallthrough", Dialect::Cuda).is_err());
+    p.body = S::Ret(vec![A::Lit(V::Bool(true))]);
+    assert!(codegen(&p, "wrong_type", Dialect::Cuda).is_err());
+    p.body = S::Ret(vec![*u(0)]);
+    let m = codegen(&p, "typed", Dialect::Cuda).unwrap();
+    assert_eq!(m.functions[0].outputs[0].kind, "u64");
+    assert!(!m.source.contains("catena_result"));
+}
+
+#[test]
+fn byte_and_bf16_public_abi_preserves_bits_and_aborts_on_native_faults() {
+    let p = program(
+        vec![
+            parameter("byte", T::U8),
+            parameter("bf", T::Bf16),
+            parameter("divisor", T::U64),
+        ],
+        S::Ret(vec![
+            *var("byte"),
+            *var("bf"),
+            A::Div(u(10), var("divisor")),
+        ]),
+    );
+    for dialect in [Dialect::Cuda, Dialect::Hip] {
+        let module = codegen(&p, "abibits", dialect).unwrap();
+        assert_eq!(
+            module.functions[0]
+                .outputs
+                .iter()
+                .map(|t| t.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["u8", "bf16", "u64"]
+        );
+        run_cpp(
+            &module.source,
+            r#"
+int main() {
+    uint8_t byte=0; uint16_t bf=0; uint64_t quotient=0;
+    catena_fn_abibits(255,0x7fc1,2,&byte,&bf,&quotient);
+    catena_assert(byte==255 && bf==0x7fc1 && quotient==5);
+    test_expect_abort([&]{catena_fn_abibits(255,0x8000,0,&byte,&bf,&quotient);});
+    catena_fn_abibits(255,0x8000,1,&byte,&bf,&quotient);
+    catena_assert(bf==0x8000 && quotient==10);
+}
+"#,
+            dialect,
+        );
+    }
+}
+
+#[test]
+fn generated_entries_own_inputs_and_publish_memory_outputs_atomically() {
+    let p = program(
+        vec![parameter("mem", T::Mem), parameter("divisor", T::U64)],
+        S::Ret(vec![*var("mem"), A::Div(u(10), var("divisor"))]),
+    );
+    let consume = program(vec![parameter("mem", T::Mem)], S::Ret(vec![]));
+    let duplicate = program(
+        vec![parameter("mem", T::Mem)],
+        S::Ret(vec![*var("mem"), *var("mem")]),
+    );
+    for dialect in [Dialect::Cuda, Dialect::Hip] {
+        let module = codegen(&p, "owned", dialect).unwrap();
+        assert_eq!(module.schema_version, 7);
+        run_cpp(
+            &module.source,
+            r#"
+int main() {
+    void* data=nullptr; cudaMalloc(&data,4);
+    catena_memory output{}; uint64_t scalar=0;
+    catena_fn_owned({static_cast<uint8_t*>(data),4,7},2,&output,&scalar);
+    catena_assert(output.data==data && scalar==5 && test_frees==0);
+    test_expect_abort([&]{catena_fn_owned(output,0,&output,&scalar);});
+    cudaFree(output.data);
+    catena_assert(test_frees==1 && test_allocations.empty());
+}
+"#,
+            dialect,
+        );
+        let module = codegen(&consume, "consume", dialect).unwrap();
+        run_cpp(
+            &module.source,
+            r#"
+int main() { void* p=nullptr;cudaMalloc(&p,4);
+ catena_fn_consume({static_cast<uint8_t*>(p),4,7});
+ catena_assert(test_frees==1 && test_allocations.empty()); }
+"#,
+            dialect,
+        );
+        assert!(codegen(&duplicate, "duplicate", dialect).is_err());
+    }
+}
+
+#[test]
+fn scalar_codegen_omits_unused_native_support() {
+    let p = program(vec![parameter("x", T::U64)], S::Ret(vec![*var("x")]));
+    let module = codegen(&p, "scalar", Dialect::Cuda).unwrap();
+    for unused in [
+        "cuda_runtime.h",
+        "catena_memory",
+        "catena_mem_alloc",
+        "catena_f32",
+        "catena_last_error",
+        "catch (",
+        "std::vector",
+    ] {
+        assert!(!module.source.contains(unused), "unexpected {unused}");
+    }
+    run_cpp(
+        &module.source,
+        "int main(){ uint64_t out; catena_fn_scalar(42,&out); return out!=42; }",
+        Dialect::Cuda,
+    );
+}
+
+#[test]
+fn conditional_and_loop_aliases_cleanup_exactly_once() {
+    use serde_json::json;
+    let select = S::IfThenElse(
+        Box::new(B::Eq(var("pick"), u(0))),
+        Box::new(S::Assign("chosen".into(), var("a"))),
+        Box::new(S::Assign("chosen".into(), var("b"))),
+    );
+    let parameters = vec![
+        parameter("a", T::Mem),
+        parameter("b", T::Mem),
+        parameter("pick", T::U64),
+    ];
+    let free_selected = json!({"parameters": parameters, "outputs":[],
+        "body":{"kind":"seq", "args":[select,
+            {"kind":"memFree", "args":["chosen", {"kind":"ret", "args":[]}]}]}});
+    let loop_select = program(
+        parameters,
+        sequence(vec![
+            S::Assign("chosen".into(), var("a")),
+            S::Assign("i".into(), u(0)),
+            S::WhileDo(
+                Box::new(B::Not(Box::new(B::Eq(var("i"), var("pick"))))),
+                Box::new(sequence(vec![
+                    S::Assign("chosen".into(), var("b")),
+                    S::Assign("i".into(), Box::new(A::Add(var("i"), u(1)))),
+                ])),
+            ),
+            S::Ret(vec![*var("chosen")]),
+        ]),
+    );
+    for dialect in [Dialect::Cuda, Dialect::Hip] {
+        let module = codegen(&free_selected, "free_selected", dialect).unwrap();
+        assert!(!module.source.contains("std::vector"));
+        run_cpp(
+            &module.source,
+            r#"
+int main() {
+    for(uint64_t pick=0;pick<2;++pick) {
+        void *a,*b; cudaMalloc(&a,4); cudaMalloc(&b,4);
+        catena_fn_free_5fselected({static_cast<uint8_t*>(a),4,1},{static_cast<uint8_t*>(b),4,2},pick);
+        catena_assert(test_allocations.empty() && test_free_calls==2*(pick+1));
+    }
+}"#,
+            dialect,
+        );
+        let module = codegen(&loop_select, "loop_select", dialect).unwrap();
+        run_cpp(
+            &module.source,
+            r#"
+int main() {
+    for(uint64_t pick=0;pick<3;++pick) {
+        void *a,*b; cudaMalloc(&a,4); cudaMalloc(&b,4); catena_memory out{};
+        catena_fn_loop_5fselect({static_cast<uint8_t*>(a),4,1},{static_cast<uint8_t*>(b),4,2},pick,&out);
+        catena_assert(out.data==(pick ? b : a) && test_free_calls==2*pick+1);
+        cudaFree(out.data);
+        catena_assert(test_allocations.empty() && test_free_calls==2*(pick+1));
+    }
+}"#,
+            dialect,
+        );
+    }
+}
+
+#[test]
+fn overwritten_allocations_and_program_error_returns_free_unreturned_memory() {
+    use serde_json::json;
+    let p = json!({"parameters":[parameter("fail", T::Bool)], "outputs":[T::U64],
+    "body":{"kind":"memAlloc", "args":["m",*u(4),
+        {"kind":"memAlloc", "args":["m",*u(4),
+            {"kind":"ifThenElse", "args":[B::Eq(var("fail"),Box::new(A::Lit(V::Bool(true)))),
+                {"kind":"ret", "args":[*u(1)]},
+                {"kind":"memFree", "args":["m",{"kind":"ret", "args":[*u(0)]}]}]}
+        ]}
+    ]}});
+    for dialect in [Dialect::Cuda, Dialect::Hip] {
+        let module = codegen(&p, "overwrite", dialect).unwrap();
+        run_cpp(
+            &module.source,
+            r#"
+int main() {
+    for(uint8_t fail=0;fail<2;++fail) {
+        uint64_t status=99; catena_fn_overwrite(fail,&status);
+        catena_assert(status==fail && test_allocations.empty() && test_free_calls==2*(fail+1));
+    }
+}"#,
+            dialect,
+        );
+    }
+}
+
+#[test]
+fn lifetime_branches_rejoin_with_exact_cleanup() {
+    use serde_json::json;
+    let p = json!({"parameters":[parameter("input", T::Mem), parameter("pick", T::Bool)],
+        "outputs":[], "body":{"kind":"seq", "args":[
+            {"kind":"ifThenElse", "args":[B::Eq(var("pick"), Box::new(A::Lit(V::Bool(true)))),
+                {"kind":"memFree", "args":["input", S::Skip]},
+                {"kind":"memAlloc", "args":["scratch", *u(4), S::Skip]}]},
+            {"kind":"ret", "args":[]}]}});
+    for dialect in [Dialect::Cuda, Dialect::Hip] {
+        let module = codegen(&p, "branch_cleanup", dialect).unwrap();
+        run_cpp(
+            &module.source,
+            r#"
+int main() {
+    for(uint8_t pick=0; pick<2; ++pick) {
+        void *input; cudaMalloc(&input,4);
+        catena_fn_branch_5fcleanup({static_cast<uint8_t*>(input),4,99},pick);
+        catena_assert(test_allocations.empty() && test_free_calls == 2+pick);
+    }
+}"#,
+            dialect,
+        );
+    }
+}
+
+#[test]
+fn gpu_restrictions_are_checked_after_loading_general_statements() {
+    use serde_json::json;
+    let alloc = json!({"kind":"memAlloc", "args":["m",*u(4),S::Skip]});
+    let free = json!({"kind":"memFree", "args":["m",S::Skip]});
+    let nested = json!({"kind":"parallelFor", "args":["grid",S::Skip,[]]});
+    for (body, expected) in [
+        (alloc.clone(), "memAlloc requires host execution"),
+        (free, "memFree requires host execution"),
+        (nested, "nested device launches are not supported"),
+    ] {
+        let p = json!({"parameters":[],
+            "body":{"kind":"seq", "args":[
+                S::Call(vec!["grid".into()], "grid.make".into(), vec![*u(1), *u(1)]),
+                {"kind":"parallelFor", "args":["grid",body,[]]}]}});
+        let error = codegen(&p, "restricted", Dialect::Cuda)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "expected {expected}, got {error}");
+    }
+    let p = json!({"parameters":[], "body":{"kind":"whileDo", "args":[B::Lit(true),alloc]}});
+    assert!(
+        codegen(&p, "restricted_loop", Dialect::Cuda)
+            .unwrap_err()
+            .to_string()
+            .contains("allocation/free inside loops")
     );
 }

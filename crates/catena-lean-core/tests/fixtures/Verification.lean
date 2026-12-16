@@ -22,6 +22,8 @@ def other : Stdlib.Program where
   body := .seq .skip (.ret [])
   validABI := ⟨⟨.nil⟩, by decide⟩
 
+def differentOutputs : Stdlib.Program := { program with outputs := [.u64] }
+
 def falsePreCertificate : ProgramCertificate program.toProgram
     (fun _ _ => False) (fun _ _ _ => True) where
   derivation := fun _ _ impossible => impossible.elim

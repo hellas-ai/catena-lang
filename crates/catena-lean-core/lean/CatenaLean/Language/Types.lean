@@ -160,7 +160,7 @@ def Value.eqBits : Value → Value → Option Bool
 
 /-- Public host ABI kinds. Other value types remain available inside programs. -/
 def ValueType.isABI : ValueType → Bool
-  | .bool | .u16 | .u32 | .u64 | .f32 | .mem => true
+  | .bool | .u8 | .u16 | .u32 | .u64 | .f32 | .bf16 | .mem => true
   | _ => false
 
 end CatenaLean

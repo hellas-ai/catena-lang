@@ -221,15 +221,15 @@ def requiredBytes : AExpr :=
 
 /-- The host validates runtime length and allocation metadata before launching. -/
 def program : Stdlib.Program where
+  outputs := [.u64]
   parameters := modelParameters
   validABI := ⟨⟨.cons ⟨"arena", 0⟩ (.cons 0 .nil)⟩, by decide⟩
   body := .ifThenElse ([
-    .sameMemory (.var "arena") (.lit (.mem ⟨"arena", 0⟩)),
     .not (.le (.var "n") (lit 0)),
     .le (.var "n") (lit maxPositions),
     .eq (.memSize (.var "arena"))
       requiredBytes].foldr BExpr.and (.lit true))
     (.seq (.assign "g" (.lit (.grid forwardGrid)))
-      (.seq initLocals (.seq forwardCode (.ret [])))) (.ret [.lit (.u64 1)])
+      (.seq initLocals (.seq forwardCode (.ret [.lit (.u64 0)])))) (.ret [.lit (.u64 1)])
 
 end CatenaLean.Models.Qwen3

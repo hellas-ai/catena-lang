@@ -1,12 +1,11 @@
 
+#include <stdio.h>
+#include <stdlib.h>
 inline void catena_gpu_check(@GPU@Error_t e) {
-    if(e!=@GPU@Success) { fprintf(stderr,"GPU error: %s\n",@GPU@GetErrorString(e)); abort(); }
-}
-inline uint8_t catena_host_load(catena_memory m,uint64_t i) {
-    catena_assert(i<m.bytes); uint8_t x; catena_gpu_check(@GPU@Memcpy(&x,m.data+i,1,@GPU@MemcpyDeviceToHost)); return x;
-}
-inline void catena_host_store(catena_memory m,uint64_t i,uint8_t x) {
-    catena_assert(i<m.bytes); catena_gpu_check(@GPU@Memcpy(m.data+i,&x,1,@GPU@MemcpyHostToDevice));
+    if(e!=@GPU@Success) {
+        fprintf(stderr,"Catena @GPU@ error: %s\n",@GPU@GetErrorString(e));
+        abort();
+    }
 }
 inline size_t catena_shared_append(size_t& total,uint64_t bytes) {
     catena_assert(bytes<=SIZE_MAX-total); size_t offset=total; total+=size_t(bytes); return offset;

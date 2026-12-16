@@ -8,7 +8,7 @@ def KernelFragment (c : Stmt) (fs : Functions := []) : Prop :=
   match c with
   | .call _ name _ => ∃ f prior, fs.resolve name = some (f, prior) ∧
       f.implementation = .external ∧ ExternalContractValid f
-  | .parallelFor .. => False
+  | .memAlloc .. | .memFree .. | .parallelFor .. => False
   | .seq a b | .ifThenElse _ a b => KernelFragment a fs ∧ KernelFragment b fs
   | .whileDo _ body => KernelFragment body fs
   | _ => True

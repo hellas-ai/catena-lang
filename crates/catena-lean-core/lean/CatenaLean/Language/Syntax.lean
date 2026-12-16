@@ -106,6 +106,10 @@ structure SharedDecl where
   deriving Repr, DecidableEq
 
 inductive Stmt where
+  /-- Allocate zeroed global bytes and bind the descriptor within the continuation. -/
+  | memAlloc : Var → AExpr → Stmt → Stmt
+  /-- Consume a live allocation before running the continuation. -/
+  | memFree : Var → Stmt → Stmt
   | skip : Stmt
   | assign : Var → AExpr → Stmt
   /-- Byte accesses use memory identifiers, never arithmetic mem expressions. -/
@@ -121,6 +125,14 @@ inductive Stmt where
   /-- Run the body on the grid stored in a local variable, then resume the host. -/
   | parallelFor (grid : Var) (body : Stmt) (shared : List SharedDecl := []) : Stmt
   deriving Repr, DecidableEq
+
+/-- Lifetime operations require the allocation semantics. This is independent of
+whether a backend supports their execution at a particular location. -/
+def Stmt.hasLifetimes : Stmt → Bool
+  | .memAlloc .. | .memFree .. => true
+  | .seq a b | .ifThenElse _ a b => a.hasLifetimes || b.hasLifetimes
+  | .whileDo _ b | .parallelFor _ b _ => b.hasLifetimes
+  | _ => false
 
 /-- External implementations are resolved through the consumer-supplied environment. -/
 inductive Implementation where

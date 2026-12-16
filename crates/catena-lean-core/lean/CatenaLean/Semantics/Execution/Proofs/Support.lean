@@ -6,6 +6,7 @@ open Stdlib.Runtime
 /-- The executable fragment uses the standard-library environment. This is a
 syntax restriction checked by core, independent of Hoare validity. -/
 def SupportedStmt : Stmt → Prop
+  | .memAlloc .. | .memFree .. => False
   | .call _ name _ => ∃ f prior, Functions.resolve Stdlib.functions name = some (f, prior)
   | .seq first next | .ifThenElse _ first next => SupportedStmt first ∧ SupportedStmt next
   | .whileDo _ body | .parallelFor _ body _ => SupportedStmt body

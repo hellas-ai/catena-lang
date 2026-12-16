@@ -51,19 +51,26 @@ A rejected certificate stops this path before code generation. An explicit
 SmolLM2's certificate establishes safety and termination under its precondition;
 it does not establish numerical correctness or correctness of generated GPU code.
 
-Bob supplies the computation's [native inputs](../crates/catena-runtime/usage.md)
-and compiles and runs the module on a compatible GPU:
+Bob can check native execution with a small input that exercises the program's
+configuration check. Arguments are the arena bytes followed by the prompt length;
+the runtime assigns memory identities automatically:
 
 ```sh
+cat > build/smollm2.inputs.json <<'JSON'
+[
+  {"kind":"mem","bytes":[]},
+  {"kind":"u64","value":0}
+]
+JSON
+
 catena runtime run build/smollm2 \
   --inputs build/smollm2.inputs.json \
   -o build/smollm2.result.json
 ```
 
-The input file supplies the model's parameters and buffer contents; exporting the
-program does not create it. Runtime validates native argument shapes and memory
-bindings, but does not reverify a certificate or establish its full precondition.
-Bob must ensure the actual inputs satisfy that precondition before execution.
+This requires `nvcc` and a compatible CUDA GPU. The result has
+`status: "native_executed"` and `execution.values: [{"kind":"u64","value":1}]`:
+the call completed, but the program rejected `n = 0` before launching kernels.
 
 ## Completing the system workflow
 

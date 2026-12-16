@@ -39,6 +39,76 @@ fn export(tc: &Path, project: &Path, module: &str, roots: &[&str]) -> Vec<u8> {
     output.stdout
 }
 
+#[test]
+#[ignore = "requires CATENA_TEST_TOOLCHAIN with leanexport"]
+fn lifetime_certificate_is_bound_to_the_generated_program() {
+    let tc = std::env::var("CATENA_TEST_TOOLCHAIN").unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("lean");
+    std::fs::write(project.path().join("lakefile.toml"), format!(
+        "name = \"lifecycle_verification\"\n[[require]]\nname = \"catena_lean\"\npath = {:?}\n[[lean_lib]]\nname = \"Certificate\"\nroots = [\"Certificate\", \"Program\", \"Proofs.Lifecycle\"]\n", lean)).unwrap();
+    std::fs::create_dir(project.path().join("Proofs")).unwrap();
+    std::fs::write(
+        project.path().join("Program.lean"),
+        include_str!("../../catena-runtime/examples/memory-lifecycle/Program.lean"),
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("Proofs/Lifecycle.lean"),
+        include_str!("../../catena-runtime/examples/memory-lifecycle/Proofs/Lifecycle.lean"),
+    )
+    .unwrap();
+    let certificate = format!(
+        "{}\n def differentProgram : CatenaLean.Stdlib.Program := {{ MemoryLifecycle.program with body := .ret [] }}\n",
+        include_str!("../../catena-runtime/examples/memory-lifecycle/Certificate.lean")
+    );
+    std::fs::write(project.path().join("Certificate.lean"), certificate).unwrap();
+    let bytes = export(
+        Path::new(&tc),
+        project.path(),
+        "Certificate",
+        &[
+            "MemoryLifecycle.program",
+            "MemoryLifecycle.certificate",
+            "differentProgram",
+        ],
+    );
+    let core = catena_lean_core::LeanCore::bundled().unwrap();
+    let verified = core
+        .verify(VerifyRequest {
+            content_bytes: &bytes,
+            program_name: "MemoryLifecycle.program",
+            certificate_name: "MemoryLifecycle.certificate",
+        })
+        .unwrap();
+    for dialect in ["cuda", "hip"] {
+        let generated = core
+            .codegen(catena_core::ProgramUse::Verified(&verified), dialect)
+            .unwrap();
+        assert!(generated.source.contains("catena_mem_alloc("));
+        assert!(generated.source.contains("catena_mem_free("));
+        assert_eq!(generated.functions[0].outputs[0].kind, "mem");
+    }
+    let mismatch = core
+        .verify(VerifyRequest {
+            content_bytes: &bytes,
+            program_name: "differentProgram",
+            certificate_name: "MemoryLifecycle.certificate",
+        })
+        .err()
+        .unwrap();
+    assert!(
+        mismatch
+            .to_string()
+            .contains("program does not match lifetime certificate")
+    );
+    // Allocation syntax must not silently pass through the step interpreter.
+    let machine = core
+        .machine(catena_core::ProgramUse::Verified(&verified))
+        .unwrap();
+    assert!(machine.initialize(&[], &catena_core::Heap::new()).is_err());
+}
+
 // Select by the exported name, not unstable numeric IDs.
 fn mutate(bytes: &[u8], name: &str, mut change: impl FnMut(&mut Value)) -> Vec<u8> {
     let mut names = vec![String::new()];
@@ -100,6 +170,7 @@ fn kernel_proofs_and_catena_admissibility_are_both_required() {
             "Verification.certificate",
             "Verification.raw",
             "Verification.other",
+            "Verification.differentOutputs",
             "Verification.falsePreCertificate",
             "Verification.foreignCertificate",
             "Verification.notCertificate",
@@ -168,6 +239,11 @@ fn kernel_proofs_and_catena_admissibility_are_both_required() {
         .is_ok()
     );
     for (program, certificate, diagnostic) in [
+        (
+            "Verification.differentOutputs",
+            "Verification.certificate",
+            "program or execution environments do not match",
+        ),
         (
             "Verification.raw",
             "Verification.certificate",

@@ -140,6 +140,8 @@ pub enum Stmt {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Program {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<Vec<ValueType>>,
     pub parameters: Vec<Parameter>,
     pub body: Stmt,
 }

@@ -66,7 +66,10 @@ fn decodes_constructors_helpers_and_rejects_bad_exports() {
         .iter()
         .map(|p| p["value_type"]["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["bool", "u16", "u32", "u64", "f32", "mem"]);
+    assert_eq!(
+        kinds,
+        ["bool", "u16", "u32", "u64", "f32", "mem", "u8", "bf16"]
+    );
     let indirect = core.load_program(&content, "Decode.indirect").unwrap();
     assert_eq!(
         direct["ast"],

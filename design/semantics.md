@@ -26,8 +26,9 @@ C ::= {}&\mathsf{skip}\mid x:=e\mid x:=\mathsf{read}(m,j)
 $$
 
 Supported programs are one block with parallel-free thread commands or a
-barrier-free sequential command. There is no allocation or recursion; host
-launch/return is outside the defined semantics.
+barrier-free sequential command. Within this fragment there is no allocation or recursion. Global allocation and
+free use the lifetime proof rules described in [Building programs](programs.md);
+each ordinary command segment uses these same byte-resource rules.
 
 A local store is $s$; block stores are $\bar s=(s_t)_{t\in T}$. A finite heap
 $H:(m,i)\rightharpoonup v$ has a fixed domain. Memory names distinguish disjoint global

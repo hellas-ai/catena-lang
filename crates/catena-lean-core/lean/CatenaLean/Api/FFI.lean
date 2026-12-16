@@ -27,7 +27,7 @@ private def getConfiguration : Handle → IO (Execution.Configuration × Executi
 private def boundConfiguration (program configuration : Handle) : IO Execution.Configuration := do
   let (p, _) ← getProgram program
   let (c, owner) ← getConfiguration configuration
-  unless p.parameters == owner.parameters && p.body == owner.body do
+  unless p.parameters == owner.parameters && p.body == owner.body && p.outputs == owner.outputs do
     throw (IO.userError "configuration belongs to a different program")
   return c
 
@@ -55,18 +55,19 @@ private def receiptJson (r : Verify.Receipt) : Json := obj [
       ("trusted_environment_declarations", toJson r.trustedEnvironmentDeclarations)]),
     ("admissibility", obj [("status", toJson "accepted"),
       ("trusted_environment", toJson true), ("program", toJson true), ("certificate", toJson true)])]),
-  ("certificate_policy", toJson "hoare_derivation_v2"),
-  ("certificate_type", toJson "CatenaLean.Certification.ProgramCertificate"),
+  ("certificate_policy", toJson (if r.certificateType == "CatenaLean.Lifetime.Certificate" then
+    "lifetime_derivation_v1" else "hoare_derivation_v2")),
+  ("certificate_type", toJson r.certificateType),
   ("matched_trusted_environment_declarations", toJson r.matchedDeclarations),
   ("permitted_axioms", toJson (Verify.permittedAxioms.map toString)),
   ("claim", obj <| (["program", "precondition", "postcondition"].zip r.claim.toList).map fun (name, e) =>
     (name, obj [("expression", toJson (toString e))]))]
 
 private def generatedJson (g : Codegen.Generated) : Json := obj [
-  ("schema_version", toJson (2 : Nat)), ("dialect", toJson g.target), ("source", toJson g.source),
+  ("schema_version", toJson (7 : Nat)), ("dialect", toJson g.target), ("source", toJson g.source),
   ("compiler_flags", toJson g.flags), ("memory_identities", obj (g.identities.map fun (n,i) => (n,toJson i))),
   ("functions", toJson [obj [("source_name",toJson g.name), ("symbol",toJson g.symbol),
-    ("inputs",toJson (g.parameters.map parameterJson)), ("result_abi",toJson "catena_result* (release with catena_result_free)")]])]
+    ("inputs",toJson (g.parameters.map parameterJson)), ("outputs",toJson (g.outputs.map typeJson))]])]
 
 private def stepReply (p : Execution.Program) (status : String)
     (c : Execution.Configuration) (steps : Nat) : Handle × Json :=
@@ -119,6 +120,7 @@ private def dispatch (op payload : String) (first second : Handle) : IO (Handle 
     let inputs ← IO.ofExcept (readValues (← IO.ofExcept (field j "inputs")))
     let heap ← IO.ofExcept (readCells (← IO.ofExcept (field j "heap")))
     let (p, _) ← getProgram first
+    if p.body.hasLifetimes then throw (IO.userError "allocation/free statements currently execute through native code")
     return (.configuration (← IO.ofExcept (Machine.initialize p inputs heap)) p, obj [])
   | "step" =>
     let c ← boundConfiguration first second

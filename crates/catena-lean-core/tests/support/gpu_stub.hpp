@@ -8,6 +8,10 @@
 #include <mutex>
 #include <condition_variable>
 #include <vector>
+#include <unordered_set>
+inline std::unordered_set<void*> test_allocations;
+inline size_t test_frees=0;
+inline size_t test_free_calls=0;
 #define __host__
 #define __device__
 #define __global__
@@ -42,8 +46,11 @@ struct cudaDeviceProp { int maxGridSize[3]={2147483647,65535,65535}; int maxThre
 inline const char* cudaGetErrorString(int){return "test error";}
 inline int cudaGetDevice(int* d){*d=0;return 0;}
 inline int cudaGetDeviceProperties(cudaDeviceProp* p,int){*p=cudaDeviceProp{};return 0;}
-inline int cudaMalloc(void** p,size_t n){*p=malloc(n);return *p?0:1;}
-inline int cudaFree(void* p){free(p);return 0;}
+inline int cudaMalloc(void** p,size_t n){*p=malloc(n);if(*p)test_allocations.insert(*p);return *p?0:1;}
+// Body-simulation tests also use stack/vector storage as fake device memory.
+// Only cudaMalloc allocations have a physical allocation to release here.
+inline int cudaFree(void* p){++test_free_calls;if(test_allocations.erase(p)){++test_frees;free(p);}return 0;}
+inline int cudaMemset(void* p,int value,size_t n){memset(p,value,n);return 0;}
 inline int cudaMemcpy(void* dst,const void* src,size_t n,int){memcpy(dst,src,n);return 0;}
 inline int cudaDeviceSynchronize(){return 0;}
 inline int cudaGetLastError(){return 0;}
@@ -54,6 +61,7 @@ inline int hipGetDevice(int* d){return cudaGetDevice(d);}
 inline int hipGetDeviceProperties(hipDeviceProp_t* p,int d){return cudaGetDeviceProperties(p,d);}
 inline int hipMalloc(void** p,size_t n){return cudaMalloc(p,n);}
 inline int hipFree(void* p){return cudaFree(p);}
+inline int hipMemset(void* p,int value,size_t n){return cudaMemset(p,value,n);}
 inline int hipMemcpy(void* d,const void* s,size_t n,int k){return cudaMemcpy(d,s,n,k);}
 inline int hipDeviceSynchronize(){return 0;}
 inline int hipGetLastError(){return 0;}

@@ -4,16 +4,17 @@ import CatenaLean.Stdlib
 # Checked parallel memory copy
 
 Signature: copy(mem src, mem dst, u64 n) → (u64 status, mem dst).
-The runtime allocates and disposes both regions. The program checks their lengths
+The runtime allocates the input regions. The program checks their lengths
 before accessing memory and copies one byte per thread. The certificate derives
 full byte permissions from the ABI and distributes them using separation logic.
-Returning dst returns a descriptor; allocation ownership stays with the runtime.
+Generated host code consumes both inputs, returns ownership of dst, and frees src.
 
 Check: bash crates/catena-runtime/examples/memory-copy/check.sh
 -/
 namespace CatenaLean.RuntimeExamples.Copy
 
 def program : Stdlib.Program where
+  outputs := [.u64, .mem]
   parameters := [⟨"src", .mem⟩, ⟨"dst", .mem⟩, ⟨"n", .u64⟩]
   validABI := ⟨⟨.cons ⟨"source", 0⟩ (.cons ⟨"destination", 0⟩ (.cons (0 : BitVec 64) .nil))⟩, by decide⟩
   body := .ifThenElse

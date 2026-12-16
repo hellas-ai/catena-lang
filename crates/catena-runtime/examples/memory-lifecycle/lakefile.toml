@@ -1,0 +1,11 @@
+name = "memory_lifecycle"
+version = "0.1.0"
+defaultTargets = ["MemoryLifecycle"]
+
+[[require]]
+name = "catena_lean"
+path = "../../../catena-lean-core/lean"
+
+[[lean_lib]]
+name = "MemoryLifecycle"
+roots = ["Program", "Certificate", "Proofs.Lifecycle"]

@@ -12,6 +12,7 @@ abbrev Configuration := Execution.Configuration
 abbrev step := Execution.step
 
 def «initialize» (p : Execution.Program) (values : List Value) (heap : Cells) : Except String Configuration := do
+  if p.body.hasLifetimes then throw "allocation/free statements currently execute through native code"
   unless values.map Value.type == p.parameters.map Parameter.type do throw "input signature mismatch"
   unless (p.parameters.map Parameter.name).Nodup do throw "duplicate parameter"
   unless (heap.map Prod.fst).Nodup do throw "duplicate heap cell"

@@ -7,7 +7,7 @@ namespace CatenaLean
 /-- Erase the certificate-side ABI witness, preserving exactly the program syntax
 consumed by execution. -/
 def Stdlib.Program.toExecution (program : Stdlib.Program) : Execution.Program :=
-  ⟨program.parameters, program.body⟩
+  ⟨program.parameters, program.body, some program.outputs⟩
 
 end CatenaLean
 

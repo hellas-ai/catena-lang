@@ -2,7 +2,7 @@
 
 ## Bind the certificate to the program
 
-`Program.lean` defines a `Stdlib.Program`: its ABI parameters and executable body.
+`Program.lean` defines a `Stdlib.Program`: its ABI parameters, output types, and executable body.
 `Certificate.lean` imports that definition and proves a certificate with this type:
 
 ```lean
@@ -14,6 +14,11 @@ prove that program's body, using its parameter list and the standard-library
 contracts selected by `toProgram`. A matching signature alone is not enough.
 Changing the program requires Lean to check the proof against the new definition.
 
+Declare `outputs`, for example `outputs := [.u64, .mem]`. Code generation checks
+that every host return supplies those types, including error branches. A status
+result can use `0` for success and `1` for failure while returning the same memory
+descriptor on both paths.
+
 `post` states the promised result and final memory properties. It can depend on
 the input arguments. Include `ABI.postcondition` to require restoration of the
 input memory resources on return, alongside the program-specific result.
@@ -21,6 +26,31 @@ input memory resources on return, alongside the program-specific result.
 `certificate.call` establishes total correctness and race freedom for every
 well-formed ABI input and arbitrary initial memory contents. The certificate is
 checked in Lean; callers do not supply a new proof for each invocation.
+
+## Programs with allocation lifetimes
+
+Allocation and free are statements in the same `Stdlib.Program` body:
+
+```lean
+.memAlloc "dst" bytes <|
+  .seq commands <|
+  .ret [.var "dst"]
+```
+
+`memAlloc name bytes next` binds a zeroed allocation for `next`.
+`memFree name next` frees the named descriptor before continuing. Use ordinary
+`ifThenElse` for checks and `parallelFor` for parallel work.
+
+`Lifetime.Certificate program post` binds lifetime proofs to this same program.
+`Lifetime.Derives` uses `CommandDerives` for ordinary command segments, adds full
+byte resources on allocation, and consumes them on free. A live-allocation list
+also tracks empty allocations. Return transfers output allocations and frees the
+rest, requiring full byte resources and no outstanding synchronization tokens.
+
+Lifetime certificates establish safety of successful native operations;
+environmental failures terminate the process. The step interpreter supports
+statements without allocation/free. Syntax, available proof rules, and
+[GPU codegen restrictions](runtime.md#gpu-launch-with-parallelfor) are separate.
 
 ## ABI arguments and resources
 

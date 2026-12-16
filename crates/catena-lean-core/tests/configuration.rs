@@ -314,8 +314,6 @@ fn transition_validation_ignores_map_order_after_restore() {
 fn internal_types_are_not_abi_arguments() {
     let core = LeanCore::bundled().unwrap();
     for (kind, value) in [
-        ("u8", Value::U8(1)),
-        ("bf16", Value::Bf16(0)),
         (
             "grid",
             Value::Grid(catena_core::Grid {
@@ -342,9 +340,8 @@ fn internal_types_are_not_abi_arguments() {
 }
 
 #[test]
-fn internal_values_remain_available_to_reference_execution() {
+fn byte_and_bf16_values_are_available_to_reference_execution() {
     let core = LeanCore::bundled().unwrap();
-    // These are interpreter values, not public native results.
     let p = core
         .load_test_program(&content(
             json!([]),
@@ -386,4 +383,40 @@ fn executable_naturals_are_rejected() {
         );
     }
     assert!(serde_json::from_value::<Value>(json!({"kind":"nat","args":"1"})).is_err());
+}
+
+#[test]
+fn configurations_are_bound_to_the_output_signature() {
+    let core = LeanCore::bundled().unwrap();
+    let mut json: JsonValue =
+        serde_json::from_slice(&content(json!([]), json!({"kind":"skip"}))).unwrap();
+    json["ast"]["outputs"] = json!([]);
+    let p = core
+        .load_test_program(&serde_json::to_vec(&json).unwrap())
+        .unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+    let state = machine.initialize(&[], &Heap::new()).unwrap();
+    json["ast"]["outputs"] = json!([{"kind":"u64"}]);
+    let other = core
+        .load_test_program(&serde_json::to_vec(&json).unwrap())
+        .unwrap();
+    let other = core.machine(ProgramUse::AllowUnverified(&other)).unwrap();
+    assert!(other.step(&state).is_err());
+    assert!(other.restore(&state.export().unwrap()).is_err());
+}
+
+#[test]
+fn byte_and_bf16_abi_arguments_initialize_and_return() {
+    let core = LeanCore::bundled().unwrap();
+    let p = core.load_test_program(&content(
+        json!([{"name":"byte","value_type":{"kind":"u8"}}, {"name":"bf","value_type":{"kind":"bf16"}}]),
+        json!({"kind":"ret","args":[{"kind":"var","args":"byte"},{"kind":"var","args":"bf"}]}),
+    )).unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+    let values = [Value::U8(255), Value::Bf16(0x7fc1)];
+    let initial = machine.initialize(&values, &Heap::new()).unwrap();
+    assert_eq!(
+        machine.step(&initial).unwrap().result,
+        Some(values.to_vec())
+    );
 }

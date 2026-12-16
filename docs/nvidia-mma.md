@@ -50,7 +50,7 @@ Set `CATENA_MMA_EMULATE` when **running** a compiled model:
 | --- | --- |
 | Unset, `0`, empty, unrecognized values | Existing native CUDA instruction |
 | `1` | Emulation matching the current CUDA device; Hopper/Blackwell on HIP |
-| `ampere-ada` | Emulation with two 8-product groups, F=24, zero exponent −132 |
+| `ampere-ada` or `ada` | Emulation with two 8-product groups, F=24, zero exponent −132 |
 | `hopper-blackwell` | Emulation with one 16-product group, F=25, zero exponent −133 |
 
 For example, `CATENA_MMA_EMULATE=1` enables the fallback on a CUDA model.
@@ -60,14 +60,14 @@ launch: compute capability 8.x selects Ampere/Ada; 9.x and newer select
 Hopper/Blackwell. This uses the execution device, not `__CUDA_ARCH__`, so an
 sm_80 PTX module JIT-compiled on Blackwell selects Blackwell arithmetic.
 On HIP, the native NVIDIA instruction is unavailable; enable emulation or the
-native path traps. FP8 and NVFP4 MMA remain native CUDA-only operations and are
-unaffected by this variable.
+native path traps. The same variable also selects FP8 E4M3 MMA emulation below.
+NVFP4 MMA remains native CUDA-only and is unaffected.
 
 Like WMMA, host dispatch reads the environment at each launch and selects a
 kernel specialization. Native kernels cannot reach the simulator or inherit its
 call ABI/spill requirements. Kernels containing both WMMA and BF16 MMA specialize
-both choices independently; fragment-only and FP8/NVFP4 kernels do not gain a
-BF16 emulation switch. Cached/loaded modules can switch modes without rebuilding;
+both choices independently; BF16 and FP8 MMA share the chosen NVIDIA profile,
+while fragment-only and NVFP4-only kernels do not gain an emulation switch. Cached/loaded modules can switch modes without rebuilding;
 coordinate process environment changes when launching from multiple threads.
 Public Hex types, PTX fragment layout, and runtime ABI are unchanged.
 
@@ -87,6 +87,108 @@ These are empirical architecture profiles, not an ISA-wide numerical guarantee.
 Strict native parity has been measured on the RTX 5050 Laptop GPU (sm_120).
 Other NVIDIA devices need their own hardware comparison, and HIP execution needs
 validation on an AMD machine. No throughput guarantee is made for the fallback.
+
+## FP8 E4M3 MMA emulation
+
+The existing `mma.m16n8k32.e4m3-f32` primitive now has a portable integer fallback
+for `mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32`. No new Hex operation or
+runtime ABI is required. Native CUDA remains the default; set the **existing**
+`CATENA_MMA_EMULATE` when running a model:
+
+| Value | FP8 MMA implementation |
+| --- | --- |
+| Unset, `0`, empty, unrecognized values | Native CUDA FP8 instruction |
+| `1` | Emulate the current CUDA device's profile; Hopper/Blackwell on HIP |
+| `ada` or `ampere-ada` | Ada: two 16-product groups, F=13, E8M13 output, zero exponent −132 |
+| `hopper-blackwell` | One 32-product group, F=25, FP32 output, zero exponent −133 |
+
+The `ampere-ada` value retains compatibility with BF16's existing selector;
+FP8's mode 1 models Ada, not native Ampere FP8 hardware. The `ada` alias selects
+mode 1 for both data types. Mixed BF16/FP8 kernels use one compile-time profile
+choice, with each format applying its own arithmetic. `CATENA_WMMA_EMULATE`
+remains independent. The setting is read per launch, so cached or loaded modules
+can switch modes without rebuilding. Native specializations cannot reach the
+simulator; no runtime branch is added inside the kernel.
+
+As for BF16, `1` uses the current CUDA execution device rather than the PTX build
+target. On Blackwell, use `1` or `hopper-blackwell` to reproduce native FP8
+arithmetic. Explicit Ada emulation on Blackwell produces Ada arithmetic and is
+not expected to equal the Blackwell instruction. On HIP, enable emulation;
+selecting the unavailable native NVIDIA instruction traps. The existing sm_89+
+minimum for CUDA modules using FP8 MMA is retained. NVFP4 remains CUDA-only.
+
+`mma_sim/fp8_arithmetic.h` ports the validated standalone
+`sim/rdna35_wmma/mma_fp8.hpp` model. Inputs use E4M3FN: subnormals are retained,
+`0x78..0x7e` are finite 256..448, only `0x7f`/`0xff` are NaNs, and there are no
+infinity encodings. Each group aligns exact products using unnormalized input
+exponent sums, truncates aligned terms toward zero, sums signed integers, then
+truncates to the profile's output precision. Ada emits FP32 with 13 fraction
+bits after each group; Hopper/Blackwell uses 23 fraction bits. Zero terms
+participate in exponent selection. Output zero is +0; nonzero subnormals keep
+their sign. Operand/accumulator NaNs produce `0x7fffffff`; an infinity accumulator
+otherwise keeps its sign.
+
+Width-32 shuffles gather each lane's two A rows and two B columns, unpacking
+four FP8 bytes per register in PTX order. Its four accumulator elements use the
+existing layout. Complete converged subgroups are still required; multidimensional
+blocks, multiple subgroups, and partial final blocks are supported. The emulator
+uses integer arithmetic without tensor/dot instructions or CPU round trips.
+
+E4M3 storage, F32/BF16 conversion, and four-byte packing now also render on HIP.
+CUDA retains its SDK implementation. HIP uses a byte representation and portable
+round-to-nearest-even / saturate-finite conversions matching CUDA, including
+signed zeros, NaN canonicalization, infinities, finite exponent-15 values, and
+subnormals. This is E4M3FN, not AMD FNUZ. Conversion helpers are separate from
+MMA arithmetic and do not depend on the emulation environment variable.
+
+### Strict FP8 validation
+
+```sh
+cargo test --offline --locked -p catena-lang --lib nvidia_mma::fp8_sim::cpu_stress -- --nocapture
+CATENA_MMA_FP8_TEST_ARCH=sm_120a CATENA_MMA_FP8_TEST_DIR=/tmp/catena-fp8-cuda \
+cargo test --offline --locked -p catena-lang --lib \
+  nvidia_mma::fp8_sim::cuda_stress -- --ignored --nocapture
+```
+
+The CPU test checks both profiles against an independent FP64 reference. GPU
+tests execute the production gather and actual generated environment dispatch;
+CUDA additionally checks an independent inline-PTX native oracle for the matching
+device profile. The other profile is compared with CPU references, with no
+claim of native equivalence. Comparisons are strict FP32 bits including NaNs
+and signed zeros. Tests cover known mapping/precision/grouping cases, all byte
+pairs at group boundaries, every input encoding in both roles at all k positions,
+special values, exponent boundaries, random tiles, and 3/17 dependent steps.
+Within the same module they toggle unset/`1`/`0`/invalid/empty/`01`/`true`/explicit
+profiles, using 1D/2D/3D blocks and multiple warps with a partial final block.
+
+`CATENA_MMA_FP8_TEST_TRIALS` (1000), `_SEED` (20261210), `_BATCH` (128),
+`_ARCH` (sm_89 for CUDA, gfx1151 for HIP), `_DIR`, `_REPLAY`, and `_BUILD_ONLY`
+configure these tests. Replay preserves the model, raw inputs, and iteration
+count. Reports include source hash, corpus/output hashes, architecture, and
+unique counts for CPU/reference/GPU/native comparisons. Use the same command
+with `sm_89` to check older PTX JIT-running on Blackwell. For AMD, select
+`nvidia_mma::fp8_sim::hip_stress` with a HIP architecture and compiler.
+
+Toolkit-only checks inspect all three FP8 kernel specializations with
+`--fmad=true/false`, confirming that native kernels have no simulator call and
+emulated kernels contain no MMA instruction:
+
+```sh
+cargo test --offline --locked -p catena-lang --lib \
+  nvidia_mma::fp8_sim::cuda_toolkit -- --ignored --nocapture
+cargo test --offline --locked -p catena-lang --lib \
+  portable_conversion_matches_cuda_sdk -- --ignored --nocapture
+```
+
+The conversion test compares the portable codec against CUDA's SDK on the host:
+all 256 FP8 bytes, all 65,536 BF16 encodings, every adjacent-value midpoint and
+its neighboring FP32 encodings with both signs, and one million random FP32
+encodings, including 250,000 four-byte packing comparisons. HIP compilation/execution and native Ada/Hopper/datacenter Blackwell
+parity remain unverified here. Native strict FP8 comparisons on the RTX 5050
+passed 14,695,552 output positions with 1000 random tiles per family; both software
+profiles matched CPU references. Native sm_120a and sm_89 PTX JIT builds passed
+the same comparisons with identical corpus/output fingerprints. BF16 hardware
+regression checks also passed. No fallback throughput guarantee is made.
 
 ## NVIDIA NVFP4 MMA
 

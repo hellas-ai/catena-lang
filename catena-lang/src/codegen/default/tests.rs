@@ -832,7 +832,7 @@ fn callback_binding_preserves_erased_captures_and_rejects_dynamic_functions() {
 }
 
 #[test]
-fn nvidia_bf16_and_wmma_specialize_independently_in_mixed_kernels() {
+fn nvidia_bf16_fp8_and_wmma_specialize_independently_in_mixed_kernels() {
     let mma_inputs = vec![
         Variable {
             name: "a".into(),
@@ -879,6 +879,25 @@ fn nvidia_bf16_and_wmma_specialize_independently_in_mixed_kernels() {
         b: wmma_inputs[1].clone(),
         accumulator: wmma_inputs[2].clone(),
     };
+    let fp8_inputs = vec![
+        Variable {
+            name: "fa".into(),
+            ty: CType::MmaFp8A,
+        },
+        Variable {
+            name: "fb".into(),
+            ty: CType::MmaFp8B,
+        },
+    ];
+    let fp8 = Instruction::NvidiaMma {
+        result: Variable {
+            name: "fd".into(),
+            ty: CType::MmaF32Acc,
+        },
+        a: fp8_inputs[0].clone(),
+        b: fp8_inputs[1].clone(),
+        accumulator: mma_inputs[2].clone(),
+    };
     let nested = |body| Instruction::For {
         index: "i".into(),
         index_type: CType::U32,
@@ -893,6 +912,8 @@ fn nvidia_bf16_and_wmma_specialize_independently_in_mixed_kernels() {
         bf16: true,
         wmma: true,
         nvidia_mma: true,
+        fp8: true,
+        nvidia_fp8_mma: true,
         ..Default::default()
     };
     modules.kernels.insert(
@@ -908,9 +929,13 @@ fn nvidia_bf16_and_wmma_specialize_independently_in_mixed_kernels() {
         "mixed".into(),
         Function {
             symbol: "mixed".into(),
-            inputs: mma_inputs.into_iter().chain(wmma_inputs).collect(),
+            inputs: mma_inputs
+                .into_iter()
+                .chain(wmma_inputs)
+                .chain(fp8_inputs)
+                .collect(),
             outputs: vec![],
-            body: vec![nested(vec![wmma, mma])],
+            body: vec![nested(vec![wmma, mma, fp8])],
         },
     );
     modules.kernels.insert(
@@ -934,7 +959,7 @@ fn nvidia_bf16_and_wmma_specialize_independently_in_mixed_kernels() {
         shared_bytes: "0".into(),
         arguments: match name {
             "mma_only" => vec!["a", "b", "c"],
-            "mixed" => vec!["a", "b", "c", "wa", "wb", "wc"],
+            "mixed" => vec!["a", "b", "c", "wa", "wb", "wc", "fa", "fb"],
             _ => vec![],
         }
         .into_iter()
@@ -968,13 +993,14 @@ fn nvidia_bf16_and_wmma_specialize_independently_in_mixed_kernels() {
         );
         assert!(source.contains("catena_wmma_mma<CatenaWmmaEmulate>(wa,wb,wc)"));
         assert!(source.contains("catena_mma_bf16_f32<CatenaMmaEmulate>(a,b,c)"));
+        assert!(source.contains("catena_mma_fp8_f32<CatenaMmaEmulate>(fa,fb,c)"));
         for mode in [0, 1, 2] {
             assert!(source.contains(&format!(
                 "mma_only<{mode}><<<grid.blocks,grid.threads,0>>>(a, b, c)"
             )));
             for wmma in ["true", "false"] {
                 assert!(source.contains(&format!(
-                    "mixed<{wmma}, {mode}><<<grid.blocks,grid.threads,0>>>(a, b, c, wa, wb, wc)"
+                    "mixed<{wmma}, {mode}><<<grid.blocks,grid.threads,0>>>(a, b, c, wa, wb, wc, fa, fb)"
                 )));
             }
         }

@@ -13,7 +13,7 @@ pub(super) fn render(modules: &Modules, dialect: GpuDialect) -> String {
     let mma_kernels = modules
         .kernels
         .values()
-        .filter(|f| f.uses_nvidia_bf16_mma())
+        .filter(|f| f.uses_emulatable_nvidia_mma())
         .map(|f| f.symbol.as_str())
         .collect::<BTreeSet<_>>();
     let mut out = super::prelude::render(dialect);
@@ -25,7 +25,7 @@ pub(super) fn render(modules: &Modules, dialect: GpuDialect) -> String {
         ));
     }
     if modules.fp8 {
-        out.push_str(&super::fp8_support::render(modules.bf16));
+        out.push_str(&super::fp8_support::render(dialect, modules.bf16));
     }
     if modules.nvidia_mma {
         out.push_str(super::nvidia_mma::SUPPORT);
@@ -110,7 +110,7 @@ fn render_body(
                     result.ty.c_name(),
                     result.name,
                     match a.ty {
-                        CType::MmaFp8A => "catena_mma_fp8_f32",
+                        CType::MmaFp8A => "catena_mma_fp8_f32<CatenaMmaEmulate>",
                         CType::MmaNvfp4A => "catena_mma_nvfp4_f32",
                         _ => "catena_mma_bf16_f32<CatenaMmaEmulate>",
                     },

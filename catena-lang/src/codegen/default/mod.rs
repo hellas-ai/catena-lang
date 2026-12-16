@@ -265,12 +265,6 @@ fn render_runtime_module(
     if modules.cuda_intrinsics && dialect != GpuDialect::Cuda {
         return Err(invalid("cuda", "CUDA device intrinsics require CUDA"));
     }
-    if modules.fp8 && dialect != GpuDialect::Cuda {
-        return Err(invalid(
-            "fp8.e4m3",
-            "E4M3 requires CUDA; HIP is unsupported",
-        ));
-    }
     if modules.nvidia_nvfp4 && dialect != GpuDialect::Cuda {
         return Err(invalid("nvfp4", "NVFP4 MMA requires CUDA sm_120a"));
     }

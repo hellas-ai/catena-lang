@@ -55,15 +55,21 @@ fn conversions_emit_native_cuda_types_and_keep_the_public_abi() -> anyhow::Resul
 }
 
 #[test]
-fn ordinary_modules_omit_fp8_and_hip_rejects_fp8() -> anyhow::Result<()> {
+fn ordinary_modules_omit_fp8_and_hip_supports_fp8_storage() -> anyhow::Result<()> {
     for dialect in [GpuDialect::Cuda, GpuDialect::Hip] {
         let plain = build("(def program main : (f32 val) -> (f32 val) = [a])", dialect)?;
         assert!(!plain.source.contains("cuda_fp8.h"));
         assert!(!plain.source.contains("catena_fp8"));
     }
     for source in [CONVERSIONS, MEMORY] {
-        let error = build(source, GpuDialect::Hip).unwrap_err().to_string();
-        assert!(error.contains("E4M3 requires CUDA"), "{error}");
+        let module = build(source, GpuDialect::Hip)?;
+        assert!(
+            module
+                .source
+                .contains("struct catena_fp8_e4m3_t { uint8_t bits; }")
+        );
+        assert!(module.source.contains("catena_fp8_portable::from_f32_bits"));
+        assert!(!module.source.contains("cuda_fp8.h"));
     }
     Ok(())
 }

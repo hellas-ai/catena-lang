@@ -11,35 +11,31 @@ mod adapter;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Native inputs in parameter order. Float values carry their exact bit patterns;
-/// naturals carry little-endian 32-bit limbs. Memory inputs alias a buffer identity.
+/// memory inputs describe distinct runtime-owned allocations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Value {
-    U8 { value: u8 },
+    Bool { value: bool },
+    U16 { value: u16 },
+    U32 { value: u32 },
     U64 { value: u64 },
     F32 { bits: u32 },
-    Bf16 { bits: u16 },
-    Nat { limbs: Vec<u32> },
-    Grid { blocks: u64, threads: u64 },
-    Buffer { identity: u64, bytes: Vec<u8> },
-    Mem { identity: u64 },
+    Mem { identity: u64, bytes: Vec<u8> },
 }
 impl Value {
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::U8 { .. } => "u8",
+            Self::Bool { .. } => "bool",
+            Self::U16 { .. } => "u16",
+            Self::U32 { .. } => "u32",
             Self::U64 { .. } => "u64",
             Self::F32 { .. } => "f32",
-            Self::Bf16 { .. } => "bf16",
-            Self::Nat { .. } => "nat",
-            Self::Grid { .. } => "grid",
-            Self::Buffer { .. } => "buffer",
             Self::Mem { .. } => "mem",
         }
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Buffer {
+pub struct Mem {
     pub identity: u64,
     pub bytes: Vec<u8>,
 }
@@ -49,7 +45,7 @@ pub struct Buffer {
 pub struct Execution {
     pub returned: bool,
     pub values: Vec<serde_json::Value>,
-    pub buffers: Vec<Buffer>,
+    pub buffers: Vec<Mem>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -76,7 +72,7 @@ impl Runtime {
         if options.device > i32::MAX as u32 {
             return Err("device index exceeds native integer range".into());
         }
-        if module.schema_version != 1 {
+        if module.schema_version != 2 {
             return Err("unsupported runtime module schema".into());
         }
         let mut names = std::collections::BTreeSet::new();
@@ -91,6 +87,14 @@ impl Runtime {
                 })
             {
                 return Err("invalid runtime entry symbol".into());
+            }
+            if f.inputs.iter().any(|p| {
+                !matches!(
+                    p.value_type.kind.as_str(),
+                    "bool" | "u16" | "u32" | "u64" | "f32" | "mem"
+                )
+            }) {
+                return Err("unsupported runtime input ABI type".into());
             }
             if f.result_abi != "catena_result* (release with catena_result_free)" {
                 return Err("unsupported runtime result ABI".into());

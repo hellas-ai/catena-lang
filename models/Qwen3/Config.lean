@@ -74,6 +74,6 @@ def arenaBytes (n : Nat) := 4 * (layout n).words
 def forwardGrid : Grid := ⟨1, 1⟩
 def forwardMemory : MemoryEnv := fun x => if x = "arena" then some (.global, "arena") else none
 
-def modelParameters : List Parameter := [⟨"g", .grid⟩, ⟨"arena", .buffer⟩, ⟨"n", .u64⟩]
+def modelParameters : List Parameter := [⟨"arena", .mem⟩, ⟨"n", .u64⟩]
 
 end CatenaLean.Models.Qwen3

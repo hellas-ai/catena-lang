@@ -69,15 +69,16 @@ private def arity (n : Name) (a : Array Expr) (count : Nat) : D Unit := do
 def valueType (e : Expr) (depth : Nat := 256) : D ValueType := do
   let (n, a) ← inspect e depth
   match n with
+  | ``ValueType.bool => arity n a 0; return .bool
+  | ``ValueType.u16 => arity n a 0; return .u16
+  | ``ValueType.u32 => arity n a 0; return .u32
   | ``ValueType.u8 => arity n a 0; return .u8
   | ``ValueType.u64 => arity n a 0; return .u64
-  | ``ValueType.nat => arity n a 0; return .nat
   | ``ValueType.f32 => arity n a 0; return .f32
   | ``ValueType.bf16 => arity n a 0; return .bf16
   | ``ValueType.grid => arity n a 0; return .grid
-  | ``ValueType.mem => arity n a 0; return .mem
   | ``ValueType.shared => arity n a 0; return .shared
-  | ``ValueType.buffer => arity n a 0; return .buffer
+  | ``ValueType.mem => arity n a 0; return .mem
   | _ => throw s!"expected ValueType constructor, got {n}"
 
 def threadField (e : Expr) (depth : Nat := 256) : D ThreadField := do
@@ -102,11 +103,11 @@ def grid (e : Expr) (depth : Nat := 256) : D Grid := do
   | ``Grid.mk => arity n a 2; return ⟨← nat a[0]!, ← nat a[1]!⟩
   | _ => throw s!"expected Grid constructor, got {n}"
 
-def buffer (e : Expr) (depth : Nat := 256) : D Buffer := do
+def mem (e : Expr) (depth : Nat := 256) : D Mem := do
   let (n, a) ← inspect e depth
   match n with
-  | ``Buffer.mk => arity n a 2; return ⟨(← memory a[0]! (depth-1)), ← nat a[1]!⟩
-  | _ => throw s!"expected Buffer constructor, got {n}"
+  | ``Mem.mk => arity n a 2; return ⟨(← memory a[0]! (depth-1)), ← nat a[1]!⟩
+  | _ => throw s!"expected Mem constructor, got {n}"
 
 def float32 (e : Expr) (depth : Nat := 256) : D F32 := do
   let (n, a) ← inspect e depth
@@ -123,15 +124,16 @@ def bfloat16 (e : Expr) (depth : Nat := 256) : D BF16 := do
 def value (e : Expr) (depth : Nat := 256) : D Value := do
   let (n, a) ← inspect e depth
   match n with
+  | ``Value.bool => arity n a 1; return .bool (← boolean a[0]!)
+  | ``Value.u16 => arity n a 1; return .u16 (← boundedBits 16 a[0]!)
+  | ``Value.u32 => arity n a 1; return .u32 (← boundedBits 32 a[0]!)
   | ``Value.u8 => arity n a 1; return .u8 (← boundedBits 8 a[0]!)
   | ``Value.u64 => arity n a 1; return .u64 (← boundedBits 64 a[0]!)
-  | ``Value.nat => arity n a 1; return .nat (← nat a[0]!)
   | ``Value.f32 => arity n a 1; return .f32 (← float32 a[0]! (depth-1))
   | ``Value.bf16 => arity n a 1; return .bf16 (← bfloat16 a[0]! (depth-1))
-  | ``Value.mem => arity n a 1; return .mem (← memory a[0]! (depth-1))
   | ``Value.shared => arity n a 1; return .shared (← memory a[0]! (depth-1))
   | ``Value.grid => arity n a 1; return .grid (← grid a[0]! (depth-1))
-  | ``Value.buffer => arity n a 1; return .buffer (← buffer a[0]! (depth-1))
+  | ``Value.mem => arity n a 1; return .mem (← mem a[0]! (depth-1))
   | _ => throw s!"expected Value constructor, got {n}"
 
 partial def aexpr (e : Expr) (depth : Nat := 256) : D AExpr := do
@@ -140,10 +142,8 @@ partial def aexpr (e : Expr) (depth : Nat := 256) : D AExpr := do
   | ``AExpr.lit => arity n a 1; return .lit (← value a[0]! (depth-1))
   | ``AExpr.var => arity n a 1; return .var (← string a[0]!)
   | ``AExpr.thread => arity n a 1; return .thread (← threadField a[0]! (depth-1))
-  | ``AExpr.toNat => arity n a 1; return .toNat (← aexpr a[0]! (depth-1))
   | ``AExpr.toU64 => arity n a 1; return .toU64 (← aexpr a[0]! (depth-1))
-  | ``AExpr.bufferSize => arity n a 1; return .bufferSize (← aexpr a[0]! (depth-1))
-  | ``AExpr.bufferRef => arity n a 1; return .bufferRef (← aexpr a[0]! (depth-1))
+  | ``AExpr.memSize => arity n a 1; return .memSize (← aexpr a[0]! (depth-1))
   | ``AExpr.add => arity n a 2; return .add (← aexpr a[0]! (depth-1)) (← aexpr a[1]! (depth-1))
   | ``AExpr.sub => arity n a 2; return .sub (← aexpr a[0]! (depth-1)) (← aexpr a[1]! (depth-1))
   | ``AExpr.mul => arity n a 2; return .mul (← aexpr a[0]! (depth-1)) (← aexpr a[1]! (depth-1))
@@ -157,6 +157,7 @@ partial def bexpr (e : Expr) (depth : Nat := 256) : D BExpr := do
   | ``BExpr.lit => arity n a 1; return .lit (← boolean a[0]!)
   | ``BExpr.not => arity n a 1; return .not (← bexpr a[0]! (depth-1))
   | ``BExpr.and => arity n a 2; return .and (← bexpr a[0]! (depth-1)) (← bexpr a[1]! (depth-1))
+  | ``BExpr.sameMemory => arity n a 2; return .sameMemory (← aexpr a[0]! (depth-1)) (← aexpr a[1]! (depth-1))
   | ``BExpr.eq => arity n a 2; return .eq (← aexpr a[0]! (depth-1)) (← aexpr a[1]! (depth-1))
   | ``BExpr.le => arity n a 2; return .le (← aexpr a[0]! (depth-1)) (← aexpr a[1]! (depth-1))
   | _ => throw s!"expected BExpr constructor, got {n}"

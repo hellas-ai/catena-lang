@@ -38,14 +38,15 @@ def ThreadContext.get (ctx : ThreadContext) (field : ThreadField) : BitVec 64 :=
     | .threadsPerBlock => ctx.1.threadsPerBlock)
 
 inductive ValueType where
-  | u8 | u64 | nat | f32 | bf16 | grid | mem | shared | buffer
+  | bool | u16 | u32 | u8 | u64 | f32 | bf16 | grid | shared | mem
   deriving Repr, DecidableEq
 
 instance : ToString ValueType where
   toString
+    | .bool => "bool" | .u16 => "u16" | .u32 => "u32"
     | .u8 => "u8" | .u64 => "u64" | .f32 => "f32"
-    | .grid => "grid" | .nat => "nat" | .buffer => "buffer"
-    | .bf16 => "bf16" | .mem => "mem" | .shared => "shared"
+    | .grid => "grid" | .mem => "mem"
+    | .bf16 => "bf16" | .shared => "shared"
 
 /-- All binary32 encodings are preserved, including signed zeros and NaN payloads.
 Arithmetic semantics are defined separately in Arithmetic. -/
@@ -71,59 +72,62 @@ inductive MemorySpace where
   | global | shared
   deriving Repr, DecidableEq
 
-/-- An owned host buffer: allocation identity and byte extent travel together. -/
-structure Buffer where
+/-- A runtime-owned memory descriptor: allocation identity and byte extent travel together. -/
+structure Mem where
   memory : MemRef
   byteLength : Nat
   deriving Repr, DecidableEq
 
 abbrev ValueType.Denote : ValueType → Type
+  | .bool => Bool
+  | .u16 => BitVec 16
+  | .u32 => BitVec 32
   | .u8 => BitVec 8
   | .u64 => BitVec 64
-  | .nat => Nat
-  | .buffer => Buffer
+  | .mem => Mem
   | .f32 => F32
   | .bf16 => BF16
   | .grid => Grid
-  | .mem => MemRef
   | .shared => MemRef
 
 inductive Value where
+  | bool : Bool → Value
+  | u16 : BitVec 16 → Value
+  | u32 : BitVec 32 → Value
   | u8 : BitVec 8 → Value
   | u64 : BitVec 64 → Value
-  | nat : Nat → Value
-  | buffer : Buffer → Value
+  | mem : Mem → Value
   | f32 : F32 → Value
   | bf16 : BF16 → Value
-  | mem : MemRef → Value
   | shared : MemRef → Value
   | grid : Grid → Value
   deriving Repr, DecidableEq
 
 @[simp] def Value.localValue : Value → Option Value
-  | .mem _ | .shared _ => none
+  | .shared _ => none
   | value => some value
 
 /-- ABI arguments bind names to a memory space and identity, not a native pointer. -/
 def Value.memoryBinding : Value → Option (MemorySpace × MemRef)
-  | .mem ref => some (.global, ref)
-  | .buffer b => some (.global, b.memory)
+  | .mem b => some (.global, b.memory)
   | .shared ref => some (.shared, ref)
   | _ => none
 
-def ValueType.isMemory : ValueType → Bool
-  | .mem | .shared => true
+def ValueType.isHandle : ValueType → Bool
+  | .shared => true
   | _ => false
 
 def Value.type : Value → ValueType
+  | .bool _ => .bool | .u16 _ => .u16 | .u32 _ => .u32
   | .u8 _ => .u8 | .u64 _ => .u64 | .f32 _ => .f32
-  | .grid _ => .grid | .nat _ => .nat | .buffer _ => .buffer
-  | .bf16 _ => .bf16 | .mem _ => .mem | .shared _ => .shared
+  | .grid _ => .grid | .mem _ => .mem
+  | .bf16 _ => .bf16 | .shared _ => .shared
 
 def Value.ofTyped : (t : ValueType) → t.Denote → Value
+  | .bool, v => .bool v | .u16, v => .u16 v | .u32, v => .u32 v
   | .u8, v => .u8 v | .u64, v => .u64 v | .f32, v => .f32 v
-  | .grid, v => .grid v | .nat, v => .nat v | .buffer, v => .buffer v
-  | .bf16, v => .bf16 v | .mem, v => .mem v | .shared, v => .shared v
+  | .grid, v => .grid v | .mem, v => .mem v
+  | .bf16, v => .bf16 v | .shared, v => .shared v
 
 @[simp] theorem Value.type_ofTyped (t : ValueType) (v : t.Denote) :
     (Value.ofTyped t v).type = t := by cases t <;> rfl
@@ -136,20 +140,27 @@ instance (n : Nat) : OfNat Value n := ⟨.u64 (BitVec.ofNat 64 n)⟩
 
 /-- Unsigned comparison; no implicit conversions between widths. -/
 def Value.le : Value → Value → Option Bool
-  | .nat a, .nat b => some (decide (a ≤ b))
+  | .u16 a, .u16 b => some (decide (a.toNat ≤ b.toNat))
+  | .u32 a, .u32 b => some (decide (a.toNat ≤ b.toNat))
   | .u8 a, .u8 b => some (decide (a.toNat ≤ b.toNat))
   | .u64 a, .u64 b => some (decide (a.toNat ≤ b.toNat))
   | _, _ => none
 
 /-- Encoding equality, including allocation identities and launch grids. -/
 def Value.eqBits : Value → Value → Option Bool
-  | .nat a, .nat b => some (decide (a = b))
-  | .mem a, .mem b => some (decide (a = b))
+  | .bool a, .bool b => some (decide (a = b))
+  | .u16 a, .u16 b => some (decide (a = b))
+  | .u32 a, .u32 b => some (decide (a = b))
   | .grid a, .grid b => some (decide (a = b))
   | .u8 a, .u8 b => some (decide (a = b))
   | .u64 a, .u64 b => some (decide (a = b))
   | .f32 a, .f32 b => some (decide (a = b))
   | .bf16 a, .bf16 b => some (decide (a = b))
   | _, _ => none
+
+/-- Public host ABI kinds. Other value types remain available inside programs. -/
+def ValueType.isABI : ValueType → Bool
+  | .bool | .u16 | .u32 | .u64 | .f32 | .mem => true
+  | _ => false
 
 end CatenaLean

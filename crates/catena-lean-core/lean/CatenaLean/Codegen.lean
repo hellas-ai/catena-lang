@@ -39,9 +39,10 @@ structure Lower where
 abbrev M := StateT Lower E
 
 def cname : ValueType → String
-  | .u8 => "uint8_t" | .u64 => "uint64_t" | .nat => "catena_nat"
+  | .bool => "uint8_t" | .u16 => "uint16_t" | .u32 => "uint32_t"
+  | .u8 => "uint8_t" | .u64 => "uint64_t"
   | .f32 => "float" | .bf16 => "uint16_t" | .grid => "catena_grid"
-  | .mem | .shared | .buffer => "catena_memory"
+  | .shared | .mem => "catena_memory"
 def symbol (s : String) : String := "catena_fn_" ++ String.join (s.toUTF8.data.toList.map fun b =>
   if b.toNat ≥ 48 && b.toNat ≤ 57 || b.toNat ≥ 65 && b.toNat ≤ 90 || b.toNat ≥ 97 && b.toNat ≤ 122 then
     String.singleton (Char.ofNat b.toNat)
@@ -75,22 +76,24 @@ partial def aexpr (l : Lower) : AExpr → E Expression
   | .lit v => do
     let text ← (show E String from do
       match v with
+      | .bool x => return if x then "uint8_t(1)" else "uint8_t(0)"
+      | .u16 x => return s!"uint16_t({← word x.toNat})"
+      | .u32 x => return s!"uint32_t({← word x.toNat})"
       | .u8 x => return s!"uint8_t({← word x.toNat})"
       | .u64 x => word x.toNat
-      | .nat x => return s!"catena_nat::decimal(\"{x}\")"
       | .f32 x => return s!"catena_f32({← word x.bits.toNat})"
       | .bf16 x => return s!"uint16_t({← word x.bits.toNat})"
       | .grid g => return "catena_grid{" ++ (← word g.blockCount) ++ ", " ++ (← word g.threadsPerBlock) ++ "}"
-      | .mem m | .shared m =>
+      | .shared m =>
         let id := ((l.identities.find? (·.1 == m.name)).map Prod.snd).getD 0
         return s!"catena_memory\{nullptr, 0, UINT64_C({id})}"
-      | .buffer b =>
+      | .mem b =>
         let id := ((l.identities.find? (·.1 == b.memory.name)).map Prod.snd).getD 0
         return "catena_memory{nullptr, " ++ (← word b.byteLength) ++ s!", UINT64_C({id})" ++ "}")
     return ⟨text, v.type⟩
   | .var n => do
     let v ← lookup l n
-    unless !v.type.isMemory do throw "memory handles are not readable local values"
+    unless !v.type.isHandle do throw "memory handles are not readable local values"
     return ⟨v.name, v.type⟩
   | .thread t => do
     unless l.device do throw "thread fields require a kernel"
@@ -98,19 +101,13 @@ partial def aexpr (l : Lower) : AExpr → E Expression
       | .threadId => "(uint64_t(blockIdx.x)*uint64_t(blockDim.x)+uint64_t(threadIdx.x))"
       | .blockId => "uint64_t(blockIdx.x)" | .inBlockThreadId => "uint64_t(threadIdx.x)"
       | .blockCount => "uint64_t(gridDim.x)" | .threadsPerBlock => "uint64_t(blockDim.x)", .u64⟩
-  | .toNat a => do
-    let a ← aexpr l a
-    unless a.type == .u8 || a.type == .u64 do throw "toNat requires u8/u64"
-    return ⟨"catena_nat{uint64_t(" ++ a.text ++ ")}", .nat⟩
   | .toU64 a => do
-    let a ← require (← aexpr l a) .nat
-    return ⟨s!"({a.text}).low64()", .u64⟩
-  | .bufferSize a => do
-    let a ← require (← aexpr l a) .buffer
-    return ⟨"catena_nat{(" ++ a.text ++ ").bytes}", .nat⟩
-  | .bufferRef a => do
-    let a ← require (← aexpr l a) .buffer
-    return ⟨a.text, .mem⟩
+    let a ← aexpr l a
+    unless [.u8,.u16,.u32,.u64].contains a.type do throw "toU64 requires an unsigned integer"
+    return ⟨s!"uint64_t({a.text})", .u64⟩
+  | .memSize a => do
+    let a ← require (← aexpr l a) .mem
+    return ⟨s!"({a.text}).bytes", .u64⟩
   | .add a b => binary a b "+" "add"
   | .sub a b => binary a b "-" "sub"
   | .mul a b => binary a b "*" "mul"
@@ -122,8 +119,7 @@ where
     let b ← require (← aexpr l b) a.type
     let text ← (show E String from do
       match a.type with
-      | .nat => return s!"(({a.text}) {op} ({b.text}))"
-      | .u8 | .u64 =>
+      | .u8 | .u16 | .u32 | .u64 =>
         if op == "/" || op == "%" then return s!"{cname a.type}(catena_{fn}(uint64_t({a.text}), uint64_t({b.text})))"
         else return s!"{cname a.type}((uint64_t({a.text})) {op} (uint64_t({b.text})))"
       | .f32 =>
@@ -135,6 +131,10 @@ partial def bexpr (l : Lower) : BExpr → E String
   | .lit b => return if b then "true" else "false"
   | .not b => return s!"!({← bexpr l b})"
   | .and a b => return s!"catena_and({← bexpr l a}, {← bexpr l b})"
+  | .sameMemory a b => do
+    let a ← require (← aexpr l a) .mem
+    let b ← require (← aexpr l b) .mem
+    return s!"(({a.text}).identity == ({b.text}).identity)"
   | .eq a b => compare a b true
   | .le a b => compare a b false
 where
@@ -142,19 +142,16 @@ where
     let a ← aexpr l a
     let b ← require (← aexpr l b) a.type
     if !eq then
-      unless [.u8,.u64,.nat].contains a.type do throw "ordering requires unsigned integers or naturals"
+      unless [.u8,.u16,.u32,.u64].contains a.type do throw "ordering requires unsigned integers"
       return s!"(({a.text}) <= ({b.text}))"
     match a.type with
-    | .u8 | .u64 | .nat | .bf16 => return s!"(({a.text}) == ({b.text}))"
+    | .bool | .u8 | .u16 | .u32 | .u64 | .bf16 => return s!"(({a.text}) == ({b.text}))"
     | .f32 => return s!"(catena_bits({a.text}) == catena_bits({b.text}))"
-    | .mem => return s!"(({a.text}).identity == ({b.text}).identity)"
     | .grid => return s!"catena_grid_eq({a.text}, {b.text})"
     | _ => throw "unsupported equality type"
 
 def pack (e : Expression) : String :=
-  if [.mem,.shared,.buffer].contains e.type then
-    s!"catena_pack_memory({if e.type == .mem then 6 else if e.type == .shared then 7 else 8}, {e.text})"
-  else s!"catena_pack_{e.type}({e.text})"
+  s!"catena_pack_{e.type}({e.text})"
 def join := String.intercalate ", "
 
 -- Indent structured fragments as they are nested, without parsing emitted C++.
@@ -168,7 +165,7 @@ def arguments (items : List String) : String :=
 
 def renderFunction (l : Lower) (body : String) : String := Id.run do
   let mut inputs := l.inputs.map fun v =>
-    if v.type == .nat then s!"catena_nat_view {v.name}_view" else s!"{cname v.type} {v.name}"
+    s!"{cname v.type} {v.name}"
   inputs := inputs ++ l.shared.flatMap (fun v => [s!"uint64_t {v.name}_offset", s!"uint64_t {v.name}_bytes"])
   unless l.device do inputs := inputs ++ ["catena_result* result"]
   let signature := (if l.device then "__global__" else "extern \"C\" __host__") ++
@@ -178,19 +175,15 @@ def renderFunction (l : Lower) (body : String) : String := Id.run do
     out := out ++ "extern __shared__ unsigned char catena_shared[];\n"
     for (v,i) in l.shared.zipIdx do
       out := out ++ s!"catena_memory {v.name}" ++ "{catena_shared+" ++ s!"{v.name}_offset, {v.name}_bytes, UINT64_C({i+1})" ++ "};\n"
-  for v in l.inputs do
-    if v.type == .nat then out := out ++ s!"catena_nat {v.name}({v.name}_view);\n"
   for v in l.locals do out := out ++ s!"{cname v.type} {v.name}" ++ "{};\n"
   unless l.device do
     out := out ++ "catena_assert(result != nullptr);\n*result = {false, 0, nullptr};\n"
-    let buffers := l.inputs.filter (·.type == .buffer)
+    for v in l.inputs do
+      if v.type == .bool then out := out ++ s!"catena_assert({v.name} <= 1);\n"
+    let buffers := l.inputs.filter (·.type == .mem)
     for (v,i) in buffers.zipIdx do
       out := out ++ s!"catena_check_buffer({v.name});\n"
       for b in buffers.take i do out := out ++ s!"catena_check_disjoint({v.name}, {b.name});\n"
-    for v in l.inputs do
-      if v.type == .mem then
-        let checks := buffers.map fun b => s!"({v.name}.identity=={b.name}.identity && {v.name}.data=={b.name}.data && {v.name}.bytes=={b.name}.bytes)"
-        out := out ++ "catena_assert(" ++ (if checks.isEmpty then "false" else String.intercalate " || " checks) ++ ");\n"
     for (_,v) in l.memories do
       out := out ++ s!"const catena_memory {v.name} = arg{v.name.drop 6};\n"
   return signature ++ indent (out ++ body) ++ "}\n\n"
@@ -249,6 +242,9 @@ partial def statements (s : Stmt) : M (String × Bool) := do
     return (s!"{v.name} = {target}({join (xs.map (·.text))});\n", true)
   | .ret xs =>
     let xs ← xs.mapM (fun a => (aexpr l a : E Expression))
+    unless l.device do
+      for x in xs do
+        unless x.type.isABI do throw s!"{x.type} cannot be returned through the host ABI"
     let body := if l.device then String.join (xs.map fun e => s!"(void)({e.text});\n") else
       s!"catena_begin_result(result, true, {xs.length});\n" ++ String.join (xs.zipIdx.map fun (e,i) => s!"result->values[{i}] = {pack e};\n")
     return (body ++ "return;\n", false)
@@ -274,11 +270,7 @@ partial def statements (s : Stmt) : M (String × Bool) := do
     modify fun s => { s with kernels := s.kernels ++ [renderFunction child body] }
     let mut out := "size_t shared_bytes = 0;\n"
     let mut args : List String := []
-    for v in captures do
-      if v.type == .nat then
-        out := out ++ s!"catena_nat_upload {v.name}_upload({v.name});\n"
-        args := args ++ [s!"{v.name}_upload.view()"]
-      else args := args ++ [v.name]
+    args := captures.map (·.name)
     for (v, sz) in allocations do
       out := out ++ s!"uint64_t {v.name}_bytes = {sz.text};\nuint64_t {v.name}_offset = catena_shared_append(shared_bytes, {v.name}_bytes);\n"
       args := args ++ [s!"{v.name}_offset", s!"{v.name}_bytes"]
@@ -287,16 +279,16 @@ partial def statements (s : Stmt) : M (String × Bool) := do
 
 -- Literal identities are collected from serialized AST data, not a second syntax tree.
 private def valueIdentities : Value → List String
-  | .mem m | .shared m => [m.name]
-  | .buffer b => [b.memory.name]
+  | .shared m => [m.name]
+  | .mem b => [b.memory.name]
   | _ => []
 private def expressionIdentities : AExpr → List String
   | .lit v => valueIdentities v
   | .add a b | .sub a b | .mul a b | .div a b | .mod a b => expressionIdentities a ++ expressionIdentities b
-  | .toNat a | .toU64 a | .bufferSize a | .bufferRef a => expressionIdentities a
+  | .toU64 a | .memSize a => expressionIdentities a
   | _ => []
 private def conditionIdentities : BExpr → List String
-  | .eq a b | .le a b => expressionIdentities a ++ expressionIdentities b
+  | .eq a b | .sameMemory a b | .le a b => expressionIdentities a ++ expressionIdentities b
   | .and a b => conditionIdentities a ++ conditionIdentities b
   | .not a => conditionIdentities a
   | .lit _ => []
@@ -327,13 +319,12 @@ def generate (program : Execution.Program) (name target : String) : E Generated 
   let mut l : Lower := { symbol := symbol name, identities := ids }
   unless (program.parameters.map (·.name)).Nodup do throw "duplicate parameter"
   for (p,i) in program.parameters.zipIdx do
-    unless p.type != .shared do throw "shared references cannot enter through the host ABI"
+    unless p.type.isABI do throw s!"{p.type} cannot enter through the host ABI"
     let v : Variable := ⟨s!"arg{i}", p.type⟩
     l := { l with inputs := l.inputs ++ [v] }
-    if p.type == .buffer || p.type == .mem then
+    if p.type == .mem then
       l := { l with memories := l.memories ++ [(p.name, ⟨s!"memory{i}", p.type⟩)] }
-    if p.type != .mem then
-      l := { l with env := l.env ++ [(p.name,v)], slots := l.slots ++ [(p.name,v)] }
+    l := { l with env := l.env ++ [(p.name,v)], slots := l.slots ++ [(p.name,v)] }
   let ((body,_),finalLower) ← (statements program.body).run l
   l := finalLower
   let header := if target == "cuda" then "cuda_runtime.h" else "hip/hip_runtime.h"

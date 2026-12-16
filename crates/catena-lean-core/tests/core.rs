@@ -1,6 +1,6 @@
 //! Exercise the real compiled Lean core, including the C ownership boundary.
 use catena_core::{
-    Address, Buffer, Configuration, CoreBackend, Heap, Machine, MemorySpace, Program, ProgramUse,
+    Address, Configuration, CoreBackend, Heap, Machine, Mem, MemorySpace, Program, ProgramUse,
     StepOutcome, StepStatus, Value as Input,
 };
 use catena_lean_core::LeanCore;
@@ -135,7 +135,7 @@ fn launches_release_barriers_and_restore_host_state() {
 fn heap_ownership_shared_allocation_and_byte_access() {
     let location = |n: &str, i: Value| json!({"memory":n,"index":i});
     let core = core();
-    let p=load(&core, &json!({"parameters":[{"name":"out","value_type":{"kind":"buffer"}}],"body":seq(vec![
+    let p=load(&core, &json!({"parameters":[{"name":"out","value_type":{"kind":"mem"}}],"body":seq(vec![
         tag("call",json!([["g"],"grid.make",[u(1),u(2)]])),
         tag("parallelFor",json!(["g",seq(vec![
             tag("write",json!([location("tile",u(0)),tag("lit",tag("u8",json!("42")))])),
@@ -143,7 +143,7 @@ fn heap_ownership_shared_allocation_and_byte_access() {
             tag("read",json!(["x",location("tile",u(0))])),
             tag("write",json!([location("out",tag("thread",json!({"kind":"threadId"}))),v("x")]))]),[{"name":"tile","size":u(1)}]])),tag("ret",json!([]))])}),"memory").unwrap();
     let p = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
-    let inputs = vec![Input::Buffer(Buffer {
+    let inputs = vec![Input::Mem(Mem {
         memory: "allocation".into(),
         byte_length: 2.into(),
     })];
@@ -266,5 +266,41 @@ fn residual_steps_and_semantics_version_are_bound() {
     assert_eq!(
         terminal.configuration.export().unwrap(),
         completed.configuration.export().unwrap()
+    );
+}
+
+#[test]
+fn memory_descriptor_is_a_local_value_with_an_extent() {
+    let core = core();
+    let p = load(
+        &core,
+        &json!({
+            "parameters":[{"name":"m","value_type":{"kind":"mem"}}],
+            "body":tag("ret", json!([v("m"), tag("memSize", v("m"))]))
+        }),
+        "descriptor",
+    )
+    .unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+    let descriptor = Input::Mem(Mem {
+        memory: "allocation".into(),
+        byte_length: 0.into(),
+    });
+    let initial = machine
+        .initialize(&[descriptor.clone()], &Heap::new())
+        .unwrap();
+    let end = finish(machine.as_ref(), initial);
+    assert_eq!(end.result, Some(vec![descriptor, Input::U64(0)]));
+    assert!(serde_json::from_value::<Input>(json!({"kind":"mem","args":"allocation"})).is_err());
+    assert!(
+        load(
+            &core,
+            &json!({
+                "parameters":[{"name":"m","value_type":{"kind":"buffer"}}],
+                "body":tag("ret", json!([]))
+            }),
+            "legacy"
+        )
+        .is_err()
     );
 }

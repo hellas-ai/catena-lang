@@ -12,7 +12,7 @@ def scalarNames : List Var := "byte" :: floatLocals ++ wordLocals
 structure Typed (span : Nat) (s : State) : Prop where
   locals : ∀ x, x ∈ scalarNames → ∃ value : (localType x).Denote,
     s x = Value.ofTyped (localType x) value
-  buffer : ∃ b, s "arena" = .buffer b ∧ b.byteLength = span
+  mem : ∃ b, s "arena" = .mem b ∧ b.byteLength = span
 
 theorem Typed.update (h : Typed span s) (safe : x ≠ "arena") (value : (localType x).Denote) :
     Typed span (s.update x (Value.ofTyped (localType x) value)) := by
@@ -21,7 +21,7 @@ theorem Typed.update (h : Typed span s) (safe : x ≠ "arena") (value : (localTy
     by_cases eq : y = x
     · subst y; exact ⟨value, by simp⟩
     · simpa [State.update, eq] using h.locals y member
-  · simpa [State.update, Ne.symm safe] using h.buffer
+  · simpa [State.update, Ne.symm safe] using h.mem
 
 theorem Typed.update_as (h : Typed span s) (safe : x ≠ "arena")
     (eq : localType x = ty) (value : ty.Denote) :

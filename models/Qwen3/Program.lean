@@ -27,7 +27,7 @@ def forLoop (x : Var) (n : AExpr) (body : Stmt) : Stmt :=
 
 /-- Preserve the existing arena-bounded addressing convention. -/
 def location (index : AExpr) : Location :=
-  ⟨"arena", .toU64 (.mod (.toNat index) (.bufferSize (.var "arena")))⟩
+  ⟨"arena", .mod index (.memSize (.var "arena"))⟩
 
 /-- Little-endian byte accesses and ordinary runtime conversion calls.
 `byte`, `bits`, and `temp` are declared locals, not a separate register system. -/
@@ -214,23 +214,22 @@ def wordLocals : List Var := ["n", "row", "col", "inner", "head", "keyPos", "lay
 def initLocals : Stmt := sequence
   (.assign "byte" (.lit (.u8 0)) :: floatLocals.map (fun x => .assign x (fbits 0)))
 
-/-- The arena layout is affine in prompt length. Use natural-number arithmetic
-on the host, before accepting a machine-addressable allocation. -/
+/-- Machine arithmetic wraps; the checked prompt bound proves this size does not. -/
 def requiredBytes : AExpr :=
-  .add (.lit (.nat (arenaBytes 0)))
-    (.mul (.toNat (.var "n")) (.lit (.nat (arenaBytes 1 - arenaBytes 0))))
+  .add (lit (arenaBytes 0))
+    (.mul (.var "n") (lit (arenaBytes 1 - arenaBytes 0)))
 
 /-- The host validates runtime length and allocation metadata before launching. -/
 def program : Stdlib.Program where
   parameters := modelParameters
-  validABI := ⟨⟨.cons forwardGrid (.cons ⟨"arena", 0⟩ (.cons 0 .nil))⟩, by decide⟩
+  validABI := ⟨⟨.cons ⟨"arena", 0⟩ (.cons 0 .nil)⟩, by decide⟩
   body := .ifThenElse ([
-    .eq (.var "g") (.lit (.grid forwardGrid)),
-    .eq (.bufferRef (.var "arena")) (.lit (.mem "arena")),
+    .sameMemory (.var "arena") (.lit (.mem ⟨"arena", 0⟩)),
     .not (.le (.var "n") (lit 0)),
     .le (.var "n") (lit maxPositions),
-    .eq (.bufferSize (.var "arena"))
+    .eq (.memSize (.var "arena"))
       requiredBytes].foldr BExpr.and (.lit true))
-    (.seq initLocals (.seq forwardCode (.ret []))) (.ret [.lit (.u64 1)])
+    (.seq (.assign "g" (.lit (.grid forwardGrid)))
+      (.seq initLocals (.seq forwardCode (.ret [])))) (.ret [.lit (.u64 1)])
 
 end CatenaLean.Models.Qwen3

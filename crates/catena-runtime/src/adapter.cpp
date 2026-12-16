@@ -19,18 +19,14 @@ static void crt_result(FILE* f, const catena_result& r) {
         if(i) fputc(',', f);
         const catena_value& v = r.values[i];
         switch(v.kind) {
-        case 0: case 1: case 3: case 4:
-            fprintf(f, "{\"kind\":\"%s\",\"%s\":", v.kind==0 ? "u8" : v.kind==1 ? "u64" : v.kind==3 ? "f32" : "bf16", v.kind<2 ? "value" : "bits");
+        case 8:
+            if(v.bits > 1) { fputs("invalid native boolean\n", stderr); exit(1); }
+            fprintf(f, "{\"kind\":\"bool\",\"value\":%s", v.bits ? "true" : "false"); break;
+        case 1: case 3: case 9: case 10:
+            fprintf(f, "{\"kind\":\"%s\",\"%s\":", v.kind==1 ? "u64" : v.kind==3 ? "f32" : v.kind==9 ? "u16" : "u32", v.kind==3 ? "bits" : "value");
             crt_u64(f, v.bits); break;
-        case 2:
-            fputs("{\"kind\":\"nat\",\"limbs\":[", f);
-            for(uint64_t j=0; j<v.nat.count; ++j) { if(j) fputc(',', f); crt_u64(f, v.nat.limbs[j]); }
-            fputc(']', f); break;
-        case 5:
-            fputs("{\"kind\":\"grid\",\"blocks\":", f); crt_u64(f, v.grid.blocks);
-            fputs(",\"threads\":", f); crt_u64(f, v.grid.threads); break;
-        case 6: case 7: case 8:
-            fprintf(f, "{\"kind\":\"%s\",\"identity\":", v.kind==6 ? "mem" : v.kind==7 ? "shared" : "buffer");
+        case 6:
+            fputs("{\"kind\":\"mem\",\"identity\":", f);
             crt_u64(f, v.memory.identity); fputs(",\"byte_length\":", f); crt_u64(f, v.memory.bytes); break;
         default: fputs("invalid native result tag\n", stderr); exit(1);
         }

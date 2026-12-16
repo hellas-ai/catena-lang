@@ -9,12 +9,16 @@ theorem location_total (positive : 0 < span) (bounded : span < 2^64)
     ∃ i : BitVec 64, i.toNat < span ∧
       (location index).eval env s ctx = some ⟨.global, arena, i, 0⟩ := by
   obtain ⟨value, hv⟩ := evaluates span s typed
-  obtain ⟨buffer, hb, size⟩ := typed.buffer
-  have small : value.toNat % span < 2^64 := Nat.lt_trans (Nat.mod_lt _ positive) bounded
-  refine ⟨BitVec.ofNat 64 (value.toNat % span), ?_, ?_⟩
-  · simpa [Nat.mod_eq_of_lt small] using Nat.mod_lt value.toNat positive
+  obtain ⟨mem, hb, size⟩ := typed.mem
+  have nonzero : BitVec.ofNat 64 span ≠ 0#64 := by
+    intro zero
+    have := congrArg BitVec.toNat zero
+    simp [Nat.mod_eq_of_lt bounded] at this
+    omega
+  refine ⟨value % BitVec.ofNat 64 span, ?_, ?_⟩
+  · simpa [BitVec.toNat_umod, Nat.mod_eq_of_lt bounded] using Nat.mod_lt value.toNat positive
   · simp [location, binding, Location.eval, AExpr.eval, hb, size, hv, Value.ofTyped,
-      Value.localValue, Value.arithmetic, ArithmeticOp.evalNat]
+      Value.localValue, Value.arithmetic, ArithmeticOp.evalUInt, nonzero]
 
 theorem read_rule (safe : x ≠ "arena") (positive : 0 < span) (bounded : span < 2^64)
     (binding : env "arena" = some (.global, arena)) (evaluates : Evaluates index .u64)

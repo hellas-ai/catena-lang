@@ -19,7 +19,7 @@ pub use machine::{Machine, StepOutcome, StepStatus};
 pub use memory::{Address, Heap, MemorySpace};
 pub use program::{Program, ProgramData, ProgramUse, VerifiedProgram};
 pub use structure::{Node, Scalar, StructuralView, Structure};
-pub use value::{Buffer, Grid, Natural, Value};
+pub use value::{Grid, Mem, Natural, Value};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// Shared byte limit for exported content consumed or produced by adapters.

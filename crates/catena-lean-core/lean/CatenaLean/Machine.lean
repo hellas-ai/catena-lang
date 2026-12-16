@@ -15,14 +15,11 @@ def «initialize» (p : Execution.Program) (values : List Value) (heap : Cells) 
   unless values.map Value.type == p.parameters.map Parameter.type do throw "input signature mismatch"
   unless (p.parameters.map Parameter.name).Nodup do throw "duplicate parameter"
   unless (heap.map Prod.fst).Nodup do throw "duplicate heap cell"
-  let buffers := values.filterMap fun v => match v with | .buffer b => some b | _ => none
+  let buffers := values.filterMap fun v => match v with | .mem b => some b | _ => none
   unless (buffers.map (·.memory)).Nodup do throw "aliased owned buffers"
-  unless buffers.all (fun b => b.byteLength < 2^64) do throw "buffer extent exceeds ABI bounds"
+  unless buffers.all (fun b => b.byteLength < 2^64) do throw "mem extent exceeds ABI bounds"
   for v in values do
-    match v with
-    | .mem m => unless buffers.any (·.memory == m) do throw "unowned memory reference"
-    | .shared _ => throw "shared memory cannot enter the host ABI"
-    | _ => Pure.pure ()
+    unless v.type.isABI do throw s!"{v.type} cannot enter the host ABI"
   for (a, _) in heap do
     unless a.space == .global && a.blockId == 0 && buffers.any (fun b => b.memory == a.memory && a.index.toNat < b.byteLength) do
       throw "heap cell outside ABI buffers"

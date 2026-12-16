@@ -94,7 +94,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for dialect in [Dialect::Cuda, Dialect::Hip] {
             let module = GeneratedModule {
-                schema_version: 1,
+                schema_version: 2,
                 dialect,
                 source: "// readable source\n".into(),
                 compiler_flags: vec!["-O2".into()],

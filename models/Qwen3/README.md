@@ -4,8 +4,8 @@ Import `Qwen3` to use `CatenaLean.Models.Qwen3.program` and
 `CatenaLean.Models.Qwen3.certificate`. This is part of the `Models` Lake library.
 
 Qwen3-0.6B forward computation with runtime prompt length `n` (a u64 ABI argument),
-a grid, and an owned byte arena. One `program` and one `certificate` cover every
-ABI-valid call. The host checks `0 < n ≤ 40960`, grid and memory binding, and the
+and a runtime-owned byte arena. One `program` and one `certificate` cover every
+ABI-valid call. The host creates its grid and checks `0 < n ≤ 40960`, memory binding, and the
 required arena size before launching; invalid configurations return status 1.
 
 The host launches embedding, loops over 28 decoder layers, and launches final
@@ -21,7 +21,7 @@ parallel stage kernels remain to be implemented. Modulo addressing guarantees
 arena bounds, not that an access targets the intended tensor.
 
 Loop bounds and layout offsets are evaluated from `n` at runtime. Host size checks
-use natural-number arithmetic. Kernel byte accesses retain the arena-bounded modulo
+use wrapping `u64` arithmetic; the checked prompt bound proves that the arena size does not wrap. Kernel byte accesses retain the arena-bounded modulo
 addressing convention. Weights, token IDs, scratch, and output contents are arbitrary;
 there is no per-length compilation, certificate, or Lean check before execution.
 

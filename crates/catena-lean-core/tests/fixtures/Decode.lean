@@ -4,19 +4,19 @@ namespace Decode
 open CatenaLean
 
 -- Syntax coverage, deliberately not a certificate of executability.
-def parameters : List Parameter := [⟨"u8", .u8⟩, ⟨"u64", .u64⟩, ⟨"nat", .nat⟩,
-  ⟨"f32", .f32⟩, ⟨"bf16", .bf16⟩, ⟨"grid", .grid⟩, ⟨"mem", .mem⟩,
-  ⟨"shared", .shared⟩, ⟨"buffer", .buffer⟩]
+def parameters : List Parameter := [⟨"flag", .bool⟩, ⟨"small", .u16⟩, ⟨"word", .u32⟩,
+  ⟨"count", .u64⟩, ⟨"scalar", .f32⟩, ⟨"mem", .mem⟩]
 
 def literals : List AExpr := [
-  .lit (.u8 255), .lit (.u64 (2^64-1)), .lit (.nat (2^128)),
+  .lit (.u8 255), .lit (.u64 (2^64-1)), .lit (.u64 42),
   .lit (.f32 ⟨0x80000000⟩), .lit (.bf16 ⟨0x7fc1⟩),
-  .lit (.mem ⟨"global"⟩), .lit (.shared ⟨"shared"⟩),
-  .lit (.buffer ⟨⟨"buffer"⟩, 17⟩), .lit (.grid ⟨3, 5⟩)]
+  .lit (.shared ⟨"shared"⟩),
+  .lit (.mem ⟨⟨"mem"⟩, 17⟩), .lit (.grid ⟨3, 5⟩),
+  .lit (.bool true), .lit (.u16 65535), .lit (.u32 4294967295)]
 
 def expressions : List AExpr := literals ++ [
-  .toNat (.lit 1), .toU64 (.lit (.nat 2)),
-  .bufferSize (.var "buffer"), .bufferRef (.var "buffer"),
+  .toU64 (.lit (.u8 1)), .toU64 (.lit (.u32 2)),
+  .memSize (.var "mem"),
   .thread .threadId, .thread .blockId, .thread .inBlockThreadId,
   .thread .blockCount, .thread .threadsPerBlock,
   .add (.var "x") (.lit 1), .sub (.var "x") (.lit 1),
@@ -24,16 +24,17 @@ def expressions : List AExpr := literals ++ [
   .mod (.var "x") (.lit 2)]
 
 def statements : List Stmt := [
-  .skip, .assign (String.ofList ['λ']) (.lit 7), .read "x" ⟨"buffer", .lit 0⟩,
-  .write ⟨"buffer", .lit 1⟩ (.var "x"),
+  .ifThenElse (.sameMemory (.var "mem") (.lit (.mem ⟨"mem", 0⟩))) .skip .skip,
+  .skip, .assign (String.ofList ['λ']) (.lit 7), .read "x" ⟨"mem", .lit 0⟩,
+  .write ⟨"mem", .lit 1⟩ (.var "x"),
   .ifThenElse (.and (.not (.lit false)) (.eq (.lit 1) (.lit 1))) .skip (.ret []),
   .whileDo (.le (.var "x") (.lit 10)) (.assign "x" (.add (.var "x") (.lit 1))),
   .call ["result"] "f32.sqrt" [.lit (.f32 ⟨0⟩)],
   .barrier 42, .parallelFor "g" (.ret []) [⟨"tile", .lit 64⟩], .ret expressions]
 
 def direct : Stdlib.Program where
-  parameters := []
-  validABI := ⟨⟨.nil⟩, by decide⟩
+  parameters := parameters
+  validABI := ⟨⟨.cons true (.cons 0 (.cons 0 (.cons 0 (.cons ⟨0⟩ (.cons ⟨"mem", 0⟩ .nil)))) )⟩, by decide⟩
   body := statements.foldr Stmt.seq .skip
 
 private def helper (n : Nat) (s : Stmt) : Stmt :=

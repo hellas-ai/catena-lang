@@ -60,6 +60,13 @@ fn decodes_constructors_helpers_and_rejects_bad_exports() {
     let core = LeanCore::bundled().unwrap();
     let direct_program = core.load_program(&content, "Decode.direct").unwrap();
     let direct = core.inspect_test_program(&direct_program).unwrap();
+    let kinds: Vec<_> = direct["ast"]["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["value_type"]["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["bool", "u16", "u32", "u64", "f32", "mem"]);
     let indirect = core.load_program(&content, "Decode.indirect").unwrap();
     assert_eq!(
         direct["ast"],
@@ -84,22 +91,28 @@ fn decodes_constructors_helpers_and_rejects_bad_exports() {
         statements.push(&body["args"][0]);
         body = &body["args"][1];
     }
-    assert_eq!(statements.len(), 10);
-    assert_eq!(statements[1]["args"][0], "λ");
-    let expressions = statements[9]["args"].as_array().unwrap();
-    assert_eq!(expressions.len(), 23);
+    assert_eq!(statements.len(), 11);
+    assert_eq!(statements[2]["args"][0], "λ");
+    let expressions = statements[10]["args"].as_array().unwrap();
+    assert_eq!(expressions.len(), 24);
+    assert_eq!(statements[0]["args"][0]["kind"], "sameMemory");
+    assert_eq!(
+        expressions[6]["args"],
+        json!({"kind":"mem","args":{"memory":"mem","byte_length":"17"}})
+    );
+    assert_eq!(expressions[13]["kind"], "memSize");
+    assert_eq!(expressions[8]["args"], json!({"kind":"bool","args":true}));
+    assert_eq!(expressions[9]["args"], json!({"kind":"u16","args":"65535"}));
+    assert_eq!(
+        expressions[10]["args"],
+        json!({"kind":"u32","args":"4294967295"})
+    );
     let values: Vec<&Value> = expressions[..5]
         .iter()
         .map(|e| &e["args"]["args"])
         .collect();
     assert_eq!(
         json!(values),
-        json!([
-            "255",
-            "18446744073709551615",
-            "340282366920938463463374607431768211456",
-            "2147483648",
-            "32705"
-        ])
+        json!(["255", "18446744073709551615", "42", "2147483648", "32705"])
     );
 }

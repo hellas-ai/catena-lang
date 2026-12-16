@@ -10,8 +10,7 @@ def knownType : AExpr → Option ValueType
   | .lit v => some v.type
   | .var _ => none
   | .thread _ | .toU64 _ => some .u64
-  | .toNat _ | .bufferSize _ => some .nat
-  | .bufferRef _ => some .mem
+  | .memSize _ => some .u64
   | .add a _ | .sub a _ | .mul a _ | .div a _ | .mod a _ => knownType a
 
 def validateCalls (s : Stmt) : Except String Unit := do

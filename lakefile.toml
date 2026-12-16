@@ -1,6 +1,6 @@
 name = "catena_models"
 version = "0.1.0"
-defaultTargets = ["Models"]
+defaultTargets = ["Models", "MemoryCopy"]
 
 [[require]]
 name = "catena_lean"
@@ -10,3 +10,8 @@ path = "crates/catena-lean-core/lean"
 name = "Models"
 srcDir = "models"
 roots = ["Models", "SmolLM2", "Qwen3"]
+
+[[lean_lib]]
+name = "MemoryCopy"
+srcDir = "crates/catena-runtime/examples/memory-copy"
+roots = ["Program", "Certificate", "Proofs.Memory", "Proofs.Host"]

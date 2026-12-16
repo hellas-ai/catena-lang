@@ -21,19 +21,15 @@ fn materialize(s: &Structure) -> JsonValue {
     }
 }
 #[test]
-fn full_execution_preserves_value_bits_and_unbounded_naturals() {
+fn full_execution_preserves_public_abi_values() {
     let core = LeanCore::bundled().unwrap();
     let cases = [
-        ("u8", "255", Value::U8(255)),
-        ("u64", "18446744073709551615", Value::U64(u64::MAX)),
-        (
-            "nat",
-            "340282366920938463463374607431768211456",
-            Value::Nat("340282366920938463463374607431768211456".parse().unwrap()),
-        ),
-        ("f32", "2147483648", Value::F32(0x80000000)),
-        ("f32", "2143289345", Value::F32(0x7fc00001)),
-        ("bf16", "32705", Value::Bf16(0x7fc1)),
+        ("bool", "", Value::Bool(true)),
+        ("u16", "", Value::U16(u16::MAX)),
+        ("u32", "", Value::U32(u32::MAX)),
+        ("u64", "", Value::U64(u64::MAX)),
+        ("f32", "", Value::F32(0x80000000)),
+        ("f32", "", Value::F32(0x7fc00001)),
     ];
     for (kind, _bits, value) in cases {
         let bytes = content(
@@ -312,4 +308,82 @@ fn transition_validation_ignores_map_order_after_restore() {
         .restore(&serde_json::to_vec(&changed).unwrap())
         .unwrap();
     assert!(!machine.check_transition(&before, &changed).unwrap());
+}
+
+#[test]
+fn internal_types_are_not_abi_arguments() {
+    let core = LeanCore::bundled().unwrap();
+    for (kind, value) in [
+        ("u8", Value::U8(1)),
+        ("bf16", Value::Bf16(0)),
+        (
+            "grid",
+            Value::Grid(catena_core::Grid {
+                block_count: 1.into(),
+                threads_per_block: 1.into(),
+            }),
+        ),
+        ("shared", Value::Shared("tile".into())),
+    ] {
+        let p = core
+            .load_test_program(&content(
+                json!([{"name":"x","value_type":{"kind":kind}}]),
+                json!({"kind":"ret","args":[]}),
+            ))
+            .unwrap();
+        assert!(
+            core.machine(ProgramUse::AllowUnverified(&p))
+                .unwrap()
+                .initialize(&[value], &Heap::new())
+                .is_err(),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn internal_values_remain_available_to_reference_execution() {
+    let core = LeanCore::bundled().unwrap();
+    // These are interpreter values, not public native results.
+    let p = core
+        .load_test_program(&content(
+            json!([]),
+            json!({"kind":"ret","args":[
+                {"kind":"lit","args":{"kind":"u8","args":"255"}},
+                {"kind":"lit","args":{"kind":"bf16","args":"32705"}}
+            ]}),
+        ))
+        .unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+    let initial = machine.initialize(&[], &Heap::new()).unwrap();
+    let result = machine.step(&initial).unwrap();
+    assert_eq!(
+        result.result,
+        Some(vec![Value::U8(255), Value::Bf16(0x7fc1)])
+    );
+}
+
+#[test]
+fn executable_naturals_are_rejected() {
+    let core = LeanCore::bundled().unwrap();
+    assert!(
+        core.load_test_program(&content(
+            json!([{"name":"x","value_type":{"kind":"nat"}}]),
+            json!({"kind":"skip"})
+        ))
+        .is_err()
+    );
+    for expression in [
+        json!({"kind":"lit","args":{"kind":"nat","args":"1"}}),
+        json!({"kind":"toNat","args":{"kind":"lit","args":{"kind":"u64","args":"1"}}}),
+    ] {
+        assert!(
+            core.load_test_program(&content(
+                json!([]),
+                json!({"kind":"ret","args":[expression]})
+            ))
+            .is_err()
+        );
+    }
+    assert!(serde_json::from_value::<Value>(json!({"kind":"nat","args":"1"})).is_err());
 }

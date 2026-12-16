@@ -52,12 +52,13 @@ fn native_adapter_roundtrips_all_inputs_and_updated_buffers() {
             .unwrap();
         assert_eq!(stages, [Stage::Compile, Stage::Execute]);
         assert!(result.returned);
-        assert_eq!(result.values[1], json!({"kind":"u64","value":u64::MAX}));
-        assert_eq!(result.values[2], json!({"kind":"f32","bits":0x80000000u32}));
-        assert_eq!(result.values[3], json!({"kind":"bf16","bits":0x7fc1}));
-        assert_eq!(result.values[4], json!({"kind":"nat","limbs":[0,0,17]}));
+        assert_eq!(result.values[0], json!({"kind":"bool","value":true}));
+        assert_eq!(result.values[1], json!({"kind":"u16","value":u16::MAX}));
+        assert_eq!(result.values[2], json!({"kind":"u32","value":u32::MAX}));
+        assert_eq!(result.values[3], json!({"kind":"u64","value":u64::MAX}));
+        assert_eq!(result.values[4], json!({"kind":"f32","bits":0x80000000u32}));
         assert_eq!(
-            result.values[6],
+            result.values[5],
             json!({"kind":"mem","identity":7,"byte_length":3})
         );
         assert_eq!(result.buffers[0].bytes, [255, 2, 3]);
@@ -70,21 +71,12 @@ fn rejects_invalid_calls_before_compilation() {
     let runtime = Runtime::new(support::module(Dialect::Cuda), Options::default()).unwrap();
     let mut cases = vec![vec![]];
     let mut args = support::inputs();
-    args[0] = Value::Mem { identity: 99 };
+    args[0] = Value::U64 { value: 1 };
     cases.push(args);
     let mut args = support::inputs();
-    args[1] = Value::U64 { value: 1 };
-    cases.push(args);
-    let mut args = support::inputs();
-    args[8] = Value::Buffer {
+    args[6] = Value::Mem {
         identity: 7,
         bytes: vec![],
-    };
-    cases.push(args);
-    let mut args = support::inputs();
-    args[6] = Value::Grid {
-        blocks: u64::MAX,
-        threads: 2,
     };
     cases.push(args);
     for inputs in cases {
@@ -102,7 +94,7 @@ fn rejects_invalid_calls_before_compilation() {
             .is_err()
     );
     let mut module = support::module(Dialect::Hip);
-    module.schema_version = 2;
+    module.schema_version = 1;
     assert!(Runtime::new(module, Options::default()).is_err());
 }
 
@@ -142,7 +134,7 @@ fn native_gpu_roundtrip() {
         &include_str!("support/stub.cpp").replace("GPU", prefix),
         &format!("#include <{header}>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n"),
     ).replace("extern \"C\" void entry", "__global__ void write_byte(uint8_t* p, uint8_t x) { p[0] = x; }\nextern \"C\" void entry")
-     .replace("alias.data[0] = a;", "write_byte<<<1,1>>>(alias.data, a);");
+     .replace("buffer.data[0] = uint8_t(b);", "write_byte<<<1,1>>>(buffer.data, uint8_t(b));");
     let options = Options {
         compiler: std::env::var_os("CATENA_TEST_GPU_COMPILER").map(Into::into),
         ..Options::default()
@@ -158,4 +150,30 @@ fn native_gpu_roundtrip() {
         })
         .unwrap();
     assert_eq!(result.buffers[0].bytes, [255, 2, 3]);
+}
+
+#[test]
+fn rejects_legacy_memory_inputs() {
+    assert!(serde_json::from_value::<Value>(json!({"kind":"mem","identity":7})).is_err());
+    assert!(
+        serde_json::from_value::<Value>(json!({"kind":"buffer","identity":7,"bytes":[]})).is_err()
+    );
+}
+
+#[test]
+fn rejects_internal_abi_types() {
+    for kind in ["u8", "bf16", "nat", "grid", "shared"] {
+        let mut module = support::module(Dialect::Cuda);
+        module.functions[0].inputs[0].value_type.kind = kind.into();
+        assert!(Runtime::new(module, Options::default()).is_err(), "{kind}");
+    }
+    for input in [
+        json!({"kind":"u8","value":1}),
+        json!({"kind":"bf16","bits":0}),
+        json!({"kind":"nat","limbs":[]}),
+        json!({"kind":"grid","blocks":1,"threads":1}),
+        json!({"kind":"bool","value":2}),
+    ] {
+        assert!(serde_json::from_value::<Value>(input).is_err());
+    }
 }

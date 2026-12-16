@@ -33,18 +33,10 @@ def ArithmeticOp.evalF32 : ArithmeticOp → F32 → F32 → Option F32
   | .div, a, b => some (a.map₂ (· / ·) b)
   | .mod, _, _ => none
 
-/-- Unbounded host arithmetic for checking sizes before machine conversion.
-As in Lean's naturals, subtraction saturates and division by zero returns zero. -/
-def ArithmeticOp.evalNat : ArithmeticOp → Nat → Nat → Nat
-  | .add, a, b => a + b
-  | .sub, a, b => a - b
-  | .mul, a, b => a * b
-  | .div, a, b => a / b
-  | .mod, a, b => a % b
-
 /-- Dispatch on equal operand types; no implicit conversions. -/
 def Value.arithmetic (op : ArithmeticOp) : Value → Value → Option Value
-  | .nat a, .nat b => some (.nat (op.evalNat a b))
+  | .u16 a, .u16 b => (op.evalUInt a b).map .u16
+  | .u32 a, .u32 b => (op.evalUInt a b).map .u32
   | .u8 a, .u8 b => (op.evalUInt a b).map .u8
   | .u64 a, .u64 b => (op.evalUInt a b).map .u64
   | .f32 a, .f32 b => (op.evalF32 a b).map .f32

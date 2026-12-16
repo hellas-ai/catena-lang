@@ -6,24 +6,26 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "args", deny_unknown_fields)]
 pub enum ValueType {
+    #[serde(rename = "bool")]
+    Bool,
+    #[serde(rename = "u16")]
+    U16,
+    #[serde(rename = "u32")]
+    U32,
     #[serde(rename = "u8")]
     U8,
     #[serde(rename = "u64")]
     U64,
-    #[serde(rename = "nat")]
-    Nat,
     #[serde(rename = "f32")]
     F32,
     #[serde(rename = "bf16")]
     Bf16,
     #[serde(rename = "grid")]
     Grid,
-    #[serde(rename = "mem")]
-    Mem,
     #[serde(rename = "shared")]
     Shared,
-    #[serde(rename = "buffer")]
-    Buffer,
+    #[serde(rename = "mem")]
+    Mem,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,22 +46,24 @@ pub enum ThreadField {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "args", deny_unknown_fields)]
 pub enum Value {
+    #[serde(rename = "bool")]
+    Bool(bool),
+    #[serde(rename = "u16")]
+    U16(String),
+    #[serde(rename = "u32")]
+    U32(String),
     #[serde(rename = "u8")]
     U8(String),
     #[serde(rename = "u64")]
     U64(String),
-    #[serde(rename = "nat")]
-    Nat(String),
     #[serde(rename = "f32")]
     F32(String),
     #[serde(rename = "bf16")]
     Bf16(String),
-    #[serde(rename = "mem")]
-    Mem(String),
     #[serde(rename = "shared")]
     Shared(String),
-    #[serde(rename = "buffer")]
-    Buffer(Buffer),
+    #[serde(rename = "mem")]
+    Mem(Mem),
     #[serde(rename = "grid")]
     Grid(Grid),
 }
@@ -69,14 +73,10 @@ pub enum Value {
 pub enum AExpr {
     #[serde(rename = "lit")]
     Lit(Value),
-    #[serde(rename = "toNat")]
-    ToNat(Box<AExpr>),
     #[serde(rename = "toU64")]
     ToU64(Box<AExpr>),
-    #[serde(rename = "bufferSize")]
-    BufferSize(Box<AExpr>),
-    #[serde(rename = "bufferRef")]
-    BufferRef(Box<AExpr>),
+    #[serde(rename = "memSize")]
+    MemSize(Box<AExpr>),
     #[serde(rename = "var")]
     Var(String),
     #[serde(rename = "thread")]
@@ -96,6 +96,8 @@ pub enum AExpr {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "args", deny_unknown_fields)]
 pub enum BExpr {
+    #[serde(rename = "sameMemory")]
+    SameMemory(Box<AExpr>, Box<AExpr>),
     #[serde(rename = "lit")]
     Lit(bool),
     #[serde(rename = "eq")]
@@ -165,7 +167,7 @@ pub struct SharedDecl {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Buffer {
+pub struct Mem {
     pub memory: String,
     pub byte_length: String,
 }

@@ -17,11 +17,9 @@ def State.update (s : State) (x : Var) (value : Value) : State :=
 /-- Local values and arithmetic. Memory references have separate bindings. -/
 inductive AExpr where
   | lit : Value → AExpr
-  | toNat : AExpr → AExpr
-  /-- Convert a natural number to a machine word, modulo 2^64. -/
+  /-- Widen an unsigned integer to u64 without changing its value. -/
   | toU64 : AExpr → AExpr
-  | bufferSize : AExpr → AExpr
-  | bufferRef : AExpr → AExpr
+  | memSize : AExpr → AExpr
   | var : Var → AExpr
   | thread : ThreadField → AExpr
   | add : AExpr → AExpr → AExpr
@@ -34,20 +32,16 @@ inductive AExpr where
 def AExpr.eval (s : State) (a : AExpr) (ctx : Option ThreadContext := none) : Option Value :=
   match a with
   | .lit v => some v
-  | .toNat a => do
-      match ← a.eval s ctx with
-      | .u8 n => some (.nat n.toNat)
-      | .u64 n => some (.nat n.toNat)
-      | _ => none
   | .toU64 a => do
-      let .nat n ← a.eval s ctx | none
-      pure (.u64 (BitVec.ofNat 64 n))
-  | .bufferSize a => do
-      let .buffer b ← a.eval s ctx | none
-      pure (.nat b.byteLength)
-  | .bufferRef a => do
-      let .buffer b ← a.eval s ctx | none
-      pure (.mem b.memory)
+      match ← a.eval s ctx with
+      | .u8 n => some (.u64 (n.setWidth 64))
+      | .u16 n => some (.u64 (n.setWidth 64))
+      | .u32 n => some (.u64 (n.setWidth 64))
+      | .u64 n => some (.u64 n)
+      | _ => none
+  | .memSize a => do
+      let .mem b ← a.eval s ctx | none
+      pure (.u64 (BitVec.ofNat 64 b.byteLength))
   | .var x => (s x).localValue
   | .thread field => do pure (.u64 ((← ctx).get field))
   | .add a b => do Value.arithmetic .add (← a.eval s ctx) (← b.eval s ctx)
@@ -65,6 +59,8 @@ inductive BExpr where
   | lit : Bool → BExpr
   /-- Scalar encoding equality, including the distinction between signed zeros. -/
   | eq : AExpr → AExpr → BExpr
+  /-- Compare allocation identities without exposing identity-only values. -/
+  | sameMemory : AExpr → AExpr → BExpr
   | le : AExpr → AExpr → BExpr
   | not : BExpr → BExpr
   | and : BExpr → BExpr → BExpr
@@ -74,6 +70,10 @@ def BExpr.eval (s : State) (b : BExpr) (ctx : Option ThreadContext := none) : Op
   match b with
   | .lit b => some b
   | .eq a b => do Value.eqBits (← a.eval s ctx) (← b.eval s ctx)
+  | .sameMemory a b => do
+      let .mem x ← a.eval s ctx | none
+      let .mem y ← b.eval s ctx | none
+      pure (decide (x.memory = y.memory))
   | .le a b => do Value.le (← a.eval s ctx) (← b.eval s ctx)
   | .not b => do pure (!(← b.eval s ctx))
   | .and a b => do pure ((← a.eval s ctx) && (← b.eval s ctx))
@@ -108,7 +108,7 @@ structure SharedDecl where
 inductive Stmt where
   | skip : Stmt
   | assign : Var → AExpr → Stmt
-  /-- Byte accesses use memory identifiers, never arithmetic buffer expressions. -/
+  /-- Byte accesses use memory identifiers, never arithmetic mem expressions. -/
   | read : Var → Location → Stmt
   | write : Location → AExpr → Stmt
   | seq : Stmt → Stmt → Stmt
@@ -199,12 +199,12 @@ def Function.memoryEnv (f : Function) (args : List Value) : MemoryEnv :=
 def AExpr.reads : AExpr → List Var
   | .lit _ | .thread _ => []
   | .var x => [x]
-  | .toNat a | .toU64 a | .bufferSize a | .bufferRef a => a.reads
+  | .toU64 a | .memSize a => a.reads
   | .add a b | .sub a b | .mul a b | .div a b | .mod a b => a.reads ++ b.reads
 
 def BExpr.reads : BExpr → List Var
   | .lit _ => []
-  | .eq a b | .le a b => a.reads ++ b.reads
+  | .eq a b | .sameMemory a b | .le a b => a.reads ++ b.reads
   | .not b => b.reads
   | .and a b => a.reads ++ b.reads
 

@@ -23,15 +23,10 @@ pub(crate) fn generate(
             .into());
         }
         match value {
-            Value::Buffer { identity, .. } => {
+            Value::Mem { identity, .. } => {
                 if buffers.insert(*identity, i).is_some() {
                     return Err("buffer identities must be distinct".into());
                 }
-            }
-            Value::Grid { blocks, threads }
-                if *blocks == 0 || *threads == 0 || blocks.checked_mul(*threads).is_none() =>
-            {
-                return Err("invalid native grid dimensions".into());
             }
             _ => {}
         }
@@ -42,9 +37,9 @@ pub(crate) fn generate(
         "int main(int argc, char** argv) {{\nif(argc!=2) return 2;\ncrt_check({}SetDevice({device}));",
         module.dialect.as_str()
     )?;
-    // Allocate all buffers first so memory aliases can precede their owners.
+    // Allocate each input region; the adapter owns it through download and disposal.
     for (identity, i) in &buffers {
-        let Value::Buffer { bytes, .. } = &inputs[*i] else {
+        let Value::Mem { bytes, .. } = &inputs[*i] else {
             unreachable!()
         };
         writeln!(
@@ -61,30 +56,15 @@ pub(crate) fn generate(
     }
     for (i, value) in inputs.iter().enumerate() {
         match value {
-            Value::U8 { value } => writeln!(out, "uint8_t arg{i} = {value};")?,
+            Value::Bool { value } => writeln!(out, "uint8_t arg{i} = {};", u8::from(*value))?,
+            Value::U16 { value } => writeln!(out, "uint16_t arg{i} = {value};")?,
+            Value::U32 { value } => writeln!(out, "uint32_t arg{i} = {value}U;")?,
             Value::U64 { value } => writeln!(out, "uint64_t arg{i} = UINT64_C({value});")?,
             Value::F32 { bits } => writeln!(
                 out,
                 "uint32_t bits{i} = {bits}U; float arg{i}; memcpy(&arg{i}, &bits{i}, sizeof(arg{i}));"
             )?,
-            Value::Bf16 { bits } => writeln!(out, "uint16_t arg{i} = {bits};")?,
-            Value::Nat { limbs } => writeln!(
-                out,
-                "static uint32_t limbs{i}[] = {{{}}}; catena_nat_view arg{i}{{limbs{i}, UINT64_C({})}};",
-                numbers(limbs),
-                limbs.len()
-            )?,
-            Value::Grid { blocks, threads } => writeln!(
-                out,
-                "catena_grid arg{i}{{UINT64_C({blocks}), UINT64_C({threads})}};"
-            )?,
-            Value::Mem { identity } => {
-                let owner = buffers
-                    .get(identity)
-                    .ok_or("memory input must alias an input buffer identity")?;
-                writeln!(out, "catena_memory arg{i} = arg{owner};")?;
-            }
-            Value::Buffer { .. } => {}
+            Value::Mem { .. } => {}
         }
     }
     let args = (0..inputs.len())

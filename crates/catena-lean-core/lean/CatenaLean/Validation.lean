@@ -83,7 +83,7 @@ instance : ToString CheckError where
     s!"{context}{path}: {error.kind.message}"
 
 def parameter? (params : List Parameter) (name : Var) : Option Parameter :=
-  params.find? (fun p => p.name == name && !p.type.isMemory)
+  params.find? (fun p => p.name == name && !p.type.isHandle)
 
 private def failure (kind : CheckErrorKind) : Except CheckError α :=
   .error ⟨kind, none, []⟩
@@ -94,7 +94,7 @@ def requireType (site : String) (expected actual : ValueType) : Except CheckErro
 private def integerResult (op : String) (left right : ValueType) : Except CheckError ValueType := do
   requireType s!"right operand of '{op}'" left right
   match left with
-  | .u8 | .u64 | .nat => pure left
+  | .u8 | .u16 | .u32 | .u64 => pure left
   | other => failure (.unsupportedOperation op other)
 
 private def arithmeticResult (op : String) (left right : ValueType) : Except CheckError ValueType := do
@@ -111,18 +111,12 @@ def AExpr.infer (params : List Parameter) (a : AExpr) (domain : ExecutionDomain 
       match parameter? params name with
       | some p => pure p.type
       | none => failure (.undeclaredVariable name)
-  | .toNat a => do
-      let t ← a.infer params domain
-      if t == .u8 || t == .u64 then pure .nat else failure (.unsupportedOperation "toNat" t)
   | .toU64 a => do
-      requireType "toU64" .nat (← a.infer params domain)
+      let t ← a.infer params domain
+      if [.u8, .u16, .u32, .u64].contains t then pure .u64 else failure (.unsupportedOperation "toU64" t)
+  | .memSize a => do
+      requireType "memSize" .mem (← a.infer params domain)
       pure .u64
-  | .bufferSize a => do
-      requireType "bufferSize" .buffer (← a.infer params domain)
-      pure .nat
-  | .bufferRef a => do
-      requireType "bufferRef" .buffer (← a.infer params domain)
-      pure .mem
   | .add a b => do arithmeticResult "add" (← a.infer params domain) (← b.infer params domain)
   | .sub a b => do arithmeticResult "sub" (← a.infer params domain) (← b.infer params domain)
   | .mul a b => do arithmeticResult "mul" (← a.infer params domain) (← b.infer params domain)
@@ -132,11 +126,14 @@ def AExpr.infer (params : List Parameter) (a : AExpr) (domain : ExecutionDomain 
 def BExpr.checkTypes (params : List Parameter) (b : BExpr) (domain : ExecutionDomain := .host) : Except CheckError Unit :=
   match b with
   | .lit _ => pure ()
+  | .sameMemory a b => do
+      requireType "sameMemory" .mem (← a.infer params domain)
+      requireType "sameMemory" .mem (← b.infer params domain)
   | .eq a b => do
       let left ← a.infer params domain
       requireType "right operand of 'eq'" left (← b.infer params domain)
       match left with
-      | .buffer | .shared => failure (.unsupportedOperation "eq" left)
+      | .mem | .shared => failure (.unsupportedOperation "eq" left)
       | _ => pure ()
   | .le a b => do
       let _ ← integerResult "le" (← a.infer params domain) (← b.infer params domain)
@@ -174,7 +171,7 @@ private def checkDestinations (declared : List Var) : List Var → Except CheckE
       else failCheck (.undeclaredVariable x)
 
 private def checkMemory (declared : List Parameter) (reference : Location) : Except CheckError Unit :=
-  if declared.any (fun p => p.name == reference.memory.name && (p.type.isMemory || p.type == .buffer)) then pure ()
+  if declared.any (fun p => p.name == reference.memory.name && (p.type.isHandle || p.type == .mem)) then pure ()
   else failCheck (.unknownMemory reference.memory.name)
 
 /-- Definite initialization on normal completion, or an unconditional return. -/
@@ -191,7 +188,7 @@ private def mergeFlow : Flow → Flow → Flow
 Unreachable statements are still checked for scope and call signatures. -/
 def Stmt.validate (fs : Functions) (declared returns : List Parameter)
     (available : List Var) (stmt : Stmt) (domain : ExecutionDomain := .host) : Except CheckError Flow :=
-  let localDeclared := declared.filter (fun p => !p.type.isMemory)
+  let localDeclared := declared.filter (fun p => !p.type.isHandle)
   match stmt with
   | .parallelFor name body shared => do
       checkReads (localDeclared.map Parameter.name) available [name]
@@ -281,11 +278,11 @@ def Function.validate (prior : Functions) (f : Function) : Except CheckError Uni
     let context := if f.domain == .kernel then contextMemories else []
     let declared := f.signature.inputs ++ context ++ f.locals
     if let some x := duplicate? (f.signature.inputs.map Parameter.name) then failCheck (.duplicateVariable x)
-    else if let some x := duplicate? ((declared.filter (fun p => !p.type.isMemory)).map Parameter.name) then
+    else if let some x := duplicate? ((declared.filter (fun p => !p.type.isHandle)).map Parameter.name) then
       failCheck (.duplicateVariable x)
-    else if let some x := duplicate? ((declared.filter (fun p => p.type.isMemory)).map Parameter.name) then
+    else if let some x := duplicate? ((declared.filter (fun p => p.type.isHandle)).map Parameter.name) then
       failCheck (.duplicateMemory x)
-    else if let some p := f.locals.find? (fun p => p.type.isMemory) then failCheck (.memoryLocal p.name)
+    else if let some p := f.locals.find? (fun p => p.type.isHandle) then failCheck (.memoryLocal p.name)
     else if let some x := duplicate? (f.signature.outputs.map Parameter.name) then
       failCheck (.duplicateOutput x)
     else do

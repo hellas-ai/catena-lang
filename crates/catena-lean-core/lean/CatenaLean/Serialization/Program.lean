@@ -42,38 +42,41 @@ def readType (j : Json) : Decode ValueType := do
   let (k, a) ← unpack j
   unless a == Json.null do throw "unexpected type arguments"
   match k with
-  | "u8" => Pure.pure .u8 | "u64" => Pure.pure .u64 | "nat" => Pure.pure .nat
+  | "bool" => Pure.pure .bool | "u16" => Pure.pure .u16 | "u32" => Pure.pure .u32
+  | "u8" => Pure.pure .u8 | "u64" => Pure.pure .u64
   | "f32" => Pure.pure .f32 | "bf16" => Pure.pure .bf16 | "grid" => Pure.pure .grid
-  | "mem" => Pure.pure .mem | "shared" => Pure.pure .shared | "buffer" => Pure.pure .buffer
+  | "shared" => Pure.pure .shared | "mem" => Pure.pure .mem
   | _ => throw s!"unknown value type {k}"
 def gridJson (g : Grid) := obj [("block_count", toJson (toString g.blockCount)), ("threads_per_block", toJson (toString g.threadsPerBlock))]
 def readGrid (j : Json) : Decode Grid := do
   fields j ["block_count", "threads_per_block"]
   return ⟨← natural (← field j "block_count"), ← natural (← field j "threads_per_block")⟩
 def valueJson : Value → Json
+  | .bool x => tag "bool" (toJson x)
+  | .u16 x => tag "u16" (toJson (toString x.toNat))
+  | .u32 x => tag "u32" (toJson (toString x.toNat))
   | .u8 x => tag "u8" (toJson (toString x.toNat))
   | .u64 x => tag "u64" (toJson (toString x.toNat))
-  | .nat x => tag "nat" (toJson (toString x))
   | .f32 x => tag "f32" (toJson (toString x.bits.toNat))
   | .bf16 x => tag "bf16" (toJson (toString x.bits.toNat))
-  | .mem x => tag "mem" (toJson x.name)
   | .shared x => tag "shared" (toJson x.name)
   | .grid x => tag "grid" (gridJson x)
-  | .buffer x => tag "buffer" (obj [("memory", toJson x.memory.name), ("byte_length", toJson (toString x.byteLength))])
+  | .mem x => tag "mem" (obj [("memory", toJson x.memory.name), ("byte_length", toJson (toString x.byteLength))])
 def readValue (j : Json) : Decode Value := do
   let (k, a) ← unpack j
   match k with
+  | "bool" => return .bool (← a.getBool?)
+  | "u16" => return .u16 (← bits 16 a)
+  | "u32" => return .u32 (← bits 32 a)
   | "u8" => return .u8 (← bits 8 a)
   | "u64" => return .u64 (← bits 64 a)
-  | "nat" => return .nat (← natural a)
   | "f32" => return .f32 ⟨← bits 32 a⟩
   | "bf16" => return .bf16 ⟨← bits 16 a⟩
-  | "mem" => return .mem ⟨← str a⟩
   | "shared" => return .shared ⟨← str a⟩
   | "grid" => return .grid (← readGrid a)
-  | "buffer" =>
+  | "mem" =>
     fields a ["memory", "byte_length"]
-    return .buffer ⟨⟨← str (← field a "memory")⟩, ← natural (← field a "byte_length")⟩
+    return .mem ⟨⟨← str (← field a "memory")⟩, ← natural (← field a "byte_length")⟩
   | _ => throw s!"unknown value {k}"
 def threadJson (t : ThreadField) := tag (match t with
   | .threadId => "threadId" | .blockId => "blockId" | .inBlockThreadId => "inBlockThreadId"
@@ -89,10 +92,8 @@ def aJson : AExpr → Json
   | .lit v => tag "lit" (valueJson v)
   | .var n => tag "var" (toJson n)
   | .thread t => tag "thread" (threadJson t)
-  | .toNat a => tag "toNat" (aJson a)
   | .toU64 a => tag "toU64" (aJson a)
-  | .bufferSize a => tag "bufferSize" (aJson a)
-  | .bufferRef a => tag "bufferRef" (aJson a)
+  | .memSize a => tag "memSize" (aJson a)
   | .add a b => tag "add" (toJson [aJson a, aJson b])
   | .sub a b => tag "sub" (toJson [aJson a, aJson b])
   | .mul a b => tag "mul" (toJson [aJson a, aJson b])
@@ -106,10 +107,8 @@ def readA : Nat → Json → Decode AExpr
     | "lit" => return .lit (← readValue a)
     | "var" => return .var (← str a)
     | "thread" => return .thread (← readThread a)
-    | "toNat" => return .toNat (← readA n a)
     | "toU64" => return .toU64 (← readA n a)
-    | "bufferSize" => return .bufferSize (← readA n a)
-    | "bufferRef" => return .bufferRef (← readA n a)
+    | "memSize" => return .memSize (← readA n a)
     | _ =>
       let xs ← args a 2
       let x ← readA n xs[0]!
@@ -121,6 +120,7 @@ def bJson : BExpr → Json
   | .lit b => tag "lit" (toJson b)
   | .not b => tag "not" (bJson b)
   | .and a b => tag "and" (toJson [bJson a, bJson b])
+  | .sameMemory a b => tag "sameMemory" (toJson [aJson a, aJson b])
   | .eq a b => tag "eq" (toJson [aJson a, aJson b])
   | .le a b => tag "le" (toJson [aJson a, aJson b])
 def readB : Nat → Json → Decode BExpr
@@ -131,6 +131,7 @@ def readB : Nat → Json → Decode BExpr
     | "lit" => return .lit (← a.getBool?)
     | "not" => return .not (← readB n a)
     | "and" => let xs ← args a 2; return .and (← readB n xs[0]!) (← readB n xs[1]!)
+    | "sameMemory" => let xs ← args a 2; return .sameMemory (← readA n xs[0]!) (← readA n xs[1]!)
     | "eq" => let xs ← args a 2; return .eq (← readA n xs[0]!) (← readA n xs[1]!)
     | "le" => let xs ← args a 2; return .le (← readA n xs[0]!) (← readA n xs[1]!)
     | _ => throw s!"unknown boolean expression {k}"

@@ -63,7 +63,7 @@ private def receiptJson (r : Verify.Receipt) : Json := obj [
     (name, obj [("expression", toJson (toString e))]))]
 
 private def generatedJson (g : Codegen.Generated) : Json := obj [
-  ("schema_version", toJson (1 : Nat)), ("dialect", toJson g.target), ("source", toJson g.source),
+  ("schema_version", toJson (2 : Nat)), ("dialect", toJson g.target), ("source", toJson g.source),
   ("compiler_flags", toJson g.flags), ("memory_identities", obj (g.identities.map fun (n,i) => (n,toJson i))),
   ("functions", toJson [obj [("source_name",toJson g.name), ("symbol",toJson g.symbol),
     ("inputs",toJson (g.parameters.map parameterJson)), ("result_abi",toJson "catena_result* (release with catena_result_free)")]])]

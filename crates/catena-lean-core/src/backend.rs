@@ -307,7 +307,7 @@ impl catena_core::StructuralView for SnapshotStructure {
 // Convert shared values to and from Lean's decimal-string encoding.
 fn map_value(mut value: Value, to_lean: bool) -> Result<Value> {
     match value["kind"].as_str().ok_or("missing value kind")? {
-        "u8" | "u64" | "f32" | "bf16" => {
+        "u8" | "u16" | "u32" | "u64" | "f32" | "bf16" => {
             let arg = value.get_mut("args").ok_or("missing value payload")?;
             *arg = if to_lean {
                 json!(arg.as_u64().ok_or("expected unsigned integer")?.to_string())
@@ -319,7 +319,7 @@ fn map_value(mut value: Value, to_lean: bool) -> Result<Value> {
                 )
             };
         }
-        "nat" | "mem" | "shared" | "grid" | "buffer" => (),
+        "bool" | "mem" | "shared" | "grid" => (),
         _ => return Err("unknown machine value".into()),
     }
     Ok(value)

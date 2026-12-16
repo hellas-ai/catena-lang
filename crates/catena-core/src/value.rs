@@ -46,7 +46,7 @@ pub struct Grid {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Buffer {
+pub struct Mem {
     pub memory: String,
     pub byte_length: Natural,
 }
@@ -60,13 +60,14 @@ pub struct Buffer {
     deny_unknown_fields
 )]
 pub enum Value {
+    Bool(bool),
+    U16(u16),
+    U32(u32),
     U8(u8),
     U64(u64),
-    Nat(Natural),
     F32(u32),
     Bf16(u16),
-    Mem(String),
     Shared(String),
     Grid(Grid),
-    Buffer(Buffer),
+    Mem(Mem),
 }

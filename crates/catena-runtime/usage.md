@@ -13,8 +13,8 @@ It does not currently impose timeouts or provide process-group cancellation. Eac
 private executable; compilation caching and persistent GPU allocations are not
 implemented.
 
-The adapter passes arguments in ABI order, allocates/uploads buffers, resolves
-memory aliases, synchronizes execution, reads back every input buffer, serializes
+The adapter passes arguments in ABI order, allocates/uploads memory regions,
+synchronizes execution, reads back every input region, serializes
 results, and frees result storage and allocations. Temporary files are owned by
 the call. Native failures occur in the child process. This is not a security
 sandbox: module source and compiler flags are executable inputs and must be trusted.
@@ -40,27 +40,25 @@ entry. Inputs default to `[]`. Use `--compiler /path/to/nvcc`, repeatable
 `--compiler-arg=-arch=sm_80`, `--device 0` as needed. Output publication refuses
 to overwrite existing paths. Runtime commands do not use `--core` or `--memory-mib`.
 
-Inputs are a JSON array in parameter order, using these forms:
+Generated modules use schema version 2. Inputs are a JSON array in parameter order, using these forms:
 
 ```json
 [
-  {"kind":"u8","value":255},
+  {"kind":"bool","value":true},
+  {"kind":"u16","value":65535},
+  {"kind":"u32","value":4294967295},
   {"kind":"u64","value":18446744073709551615},
   {"kind":"f32","bits":1065353216},
-  {"kind":"bf16","bits":16256},
-  {"kind":"nat","limbs":[0,1]},
-  {"kind":"grid","blocks":1,"threads":32},
-  {"kind":"buffer","identity":1,"bytes":[0,0,0,0]},
-  {"kind":"mem","identity":1}
+  {"kind":"mem","identity":1,"bytes":[0,0,0,0]}
 ]
 ```
 
-Float fields preserve bits; naturals use little-endian 32-bit limbs (zero can be
-`[]`). Buffer identities must be distinct. A `mem` input must name an input buffer,
-even if that buffer appears later. Use the module's `memory_identities` tokens for
+Float fields preserve bits. Each `mem` input supplies bytes for a distinct runtime-owned allocation.
+The runtime allocates, uploads, downloads, and disposes it; identity-only inputs
+are not supported. Use the module's `memory_identities` tokens for
 named literal allocations, and distinct unreserved tokens for other buffers.
-Grid dimensions must be positive with a product representable in u64; generated
-launch checks enforce hardware limits. Shared handles are not host inputs.
+Hosts construct grids internally; generated launch checks enforce hardware limits.
+Byte, BF16, grid, and shared-handle values are not public ABI types.
 
 The response contains `status`, `entry`, `dialect`, and `execution`.
 `execution.returned` distinguishes explicit returns from fallthrough;

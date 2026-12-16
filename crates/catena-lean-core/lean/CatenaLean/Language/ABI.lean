@@ -1,6 +1,6 @@
 import CatenaLean.Logic.Allocation
 
-/-! Trusted interpretation of host ABI arguments. Buffer descriptors denote owned,
+/-! Trusted interpretation of host ABI arguments. Mem descriptors denote owned,
 disjoint global allocations, not producer assertions about native pointers. A host
 adapter must derive them from its allocations. No code generator is provided here. -/
 namespace CatenaLean
@@ -11,10 +11,10 @@ structure InitialState where
   store : State
   heap : Heap
 
-/-- Enumerate the global byte addresses owned by this buffer descriptor.
+/-- Enumerate the global byte addresses owned by this mem descriptor.
 This describes existing memory; it does not allocate or read native memory. -/
-def Buffer.cells (buffer : Buffer) : List Address :=
-  (List.range buffer.byteLength).map fun i => ⟨.global, buffer.memory, BitVec.ofNat 64 i, 0⟩
+def Mem.cells (mem : Mem) : List Address :=
+  (List.range mem.byteLength).map fun i => ⟨.global, mem.memory, BitVec.ofNat 64 i, 0⟩
 
 /-- Arguments for any supported parameter signature. `Values parameters` enforces
 argument count and types. Scalars are included directly; buffers carry descriptors,
@@ -22,11 +22,10 @@ with their contents supplied separately to `initialState`. -/
 structure ABIArguments (parameters : List Parameter) where
   values : Values parameters
 
-/-- Extract owned buffer descriptors from the arguments. Scalars, grids, and raw
-memory references contribute no additional ownership. -/
-def ABIArguments.buffers (args : ABIArguments parameters) : List Buffer :=
+/-- Extract runtime-owned memory descriptors. Scalars contribute no memory permissions. -/
+def ABIArguments.memories (args : ABIArguments parameters) : List Mem :=
   args.values.toList.filterMap fun value => match value with
-    | .buffer b => some b
+    | .mem b => some b
     | _ => none
 
 /-- Bind argument values to parameter names using the language's local-value
@@ -35,33 +34,29 @@ def ABIArguments.store (args : ABIArguments parameters) : State :=
   State.bind (fun _ => 0) (parameters.map Parameter.name) args.values.toList
 
 /-- Construct the modeled call state: argument bindings and a heap whose domain
-is exactly the input buffer cells. `bytes` supplies arbitrary contents on that domain;
+is exactly the input mem cells. `bytes` supplies arbitrary contents on that domain;
 its values outside the domain are inaccessible. No configuration check occurs here. -/
 def ABIArguments.initialState (args : ABIArguments parameters)
     (bytes : Address → BitVec 8) : InitialState :=
-  ⟨args.store, ⟨args.buffers.flatMap Buffer.cells, bytes⟩⟩
+  ⟨args.store, ⟨args.memories.flatMap Mem.cells, bytes⟩⟩
 
-/-- A host memory argument refers to an actual owned allocation. Shared-memory
-handles are created by launches and cannot enter through this host ABI. Other
-value kinds impose no additional condition here beyond their argument types. -/
-def ABIValueValid (buffers : List Buffer) : Value → Prop
-  | .mem memory => ∃ buffer ∈ buffers, buffer.memory = memory
-  | .shared _ => False
-  | _ => True
+/-- Public values are bool, u16, u32, u64, f32, and mem. Grids, bytes, BF16,
+and shared handles are internal and cannot enter through the host ABI. -/
+def ABIValueValid (value : Value) : Prop := value.type.isABI = true
 
-instance (buffers : List Buffer) (value : Value) : Decidable (ABIValueValid buffers value) := by
-  cases value <;> unfold ABIValueValid <;> infer_instance
+instance (value : Value) : Decidable (ABIValueValid value) := by
+  unfold ABIValueValid; infer_instance
 
-/-- Check distinct parameter names, distinct owned allocation identities, buffer
-lengths below 2^64, and admissible memory references. This does not check program-specific
+/-- Check distinct parameter names, distinct owned allocation identities, mem
+lengths below 2^64, and public ABI value kinds. This does not check program-specific
 relationships such as compatible matrix dimensions. A trusted adapter must establish
 that descriptors faithfully represent owned allocations; these checks alone cannot
 validate arbitrary native pointers. -/
 def ABIArguments.WellFormed (args : ABIArguments parameters) : Prop :=
   (parameters.map Parameter.name).Nodup ∧
-  (args.buffers.map Buffer.memory).Nodup ∧
-  (∀ b ∈ args.buffers, b.byteLength < 2^64) ∧
-  ∀ value ∈ args.values.toList, ABIValueValid args.buffers value
+  (args.memories.map Mem.memory).Nodup ∧
+  (∀ b ∈ args.memories, b.byteLength < 2^64) ∧
+  ∀ value ∈ args.values.toList, ABIValueValid value
 
 instance (args : ABIArguments parameters) : Decidable args.WellFormed :=
   inferInstanceAs (Decidable ((_ : List String).Nodup ∧ (_ : List MemRef).Nodup ∧ _ ∧
@@ -76,12 +71,12 @@ def ABI.precondition (parameters : List Parameter)
   args.WellFormed ∧ ∃ bytes, initial = args.initialState bytes
 
 /-- The separation-logic interpretation of owned ABI buffers. Credits are a
-logical budget chosen by the proof, not data supplied by the caller. Each buffer
+logical budget chosen by the proof, not data supplied by the caller. Each mem
 cell receives full permission at `scale`; both token maps start empty. This is a
 logical witness, not a runtime allocation. -/
 def ABIArguments.ownedResource (args : ABIArguments parameters) (scale : PermissionScale)
     (bytes : Address → BitVec 8) (credits : Nat) : Resource :=
-  { Resource.empty.allocate scale (args.buffers.flatMap Buffer.cells) bytes with
+  { Resource.empty.allocate scale (args.memories.flatMap Mem.cells) bytes with
     credits := credits }
 
 /-- The constructed resource satisfies the permission and token-map invariants. -/
@@ -101,7 +96,7 @@ theorem ABIArguments.ownedResource_realizes (args : ABIArguments parameters) :
     Resource.empty, OwnedMemory.empty, Heap.read]
 
 /-- An external call returns explicitly, giving back full ownership of every
-input buffer with no outstanding synchronization tokens. Buffer contents and
+input mem with no outstanding synchronization tokens. Mem contents and
 return values are left to the program-specific postcondition; credits are internal.
 Scalar arguments add no ownership obligations. This convention retains input buffers: it
 does not describe consuming them, borrowing them, or assigning ownership to output
@@ -110,7 +105,7 @@ def ABI.postcondition (args : ABIArguments parameters) (result : Outcome) (heap 
   ∃ values, result = .returned values ∧
     ∃ (scale : PermissionScale) (owned : Resource),
       owned.Valid scale ∧ owned.memory.Realizes heap ∧ owned.TokenFree ∧
-      ∀ address ∈ args.buffers.flatMap Buffer.cells,
+      ∀ address ∈ args.memories.flatMap Mem.cells,
         ∃ byte, owned.memory address = some ⟨byte, scale.denominator⟩
 
 /-- Returning without changing the initial heap satisfies the ABI postcondition.

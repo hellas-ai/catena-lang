@@ -7,16 +7,16 @@ open Stdlib
 theorem initialize_derives (outside : ∀ x, names x → x ∉ modified initLocals) :
     Derives scale table thread Stdlib.functions env ctx
       (fun s r => (∀ x, x ∈ scalarNames → ∃ value, s x = .u64 value) ∧
-        (∃ b, s "arena" = .buffer b ∧ b.byteLength = span) ∧ Own scale arena span r ∧ budget ≤ r.credits ∧ Keep names entry s)
+        (∃ b, s "arena" = .mem b ∧ b.byteLength = span) ∧ Own scale arena span r ∧ budget ≤ r.credits ∧ Keep names entry s)
       initLocals (Ready scale arena span budget names entry) R := by
   apply Derives.pre
   · simp only [initLocals, floatLocals, List.map_cons, List.map_nil, sequence]
     repeat' apply Derives.seq Derives.assign
     exact Derives.skip
-  · rintro s r ⟨initial, buffer, own, credit, keep⟩
+  · rintro s r ⟨initial, mem, own, credit, keep⟩
     simp only [subst, AExpr.eval, fbits, Option.some.injEq]
     repeat' refine ⟨_, rfl, ?_⟩
-    refine ⟨⟨?_, by simpa [State.update] using buffer⟩, own, credit, ?_⟩
+    refine ⟨⟨?_, by simpa [State.update] using mem⟩, own, credit, ?_⟩
     · intro x member
       by_cases h0 : x = "byte"
       · subst x; exact ⟨(0 : BitVec 8), rfl⟩

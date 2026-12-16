@@ -8,17 +8,6 @@ inline uint8_t catena_host_load(catena_memory m,uint64_t i) {
 inline void catena_host_store(catena_memory m,uint64_t i,uint8_t x) {
     catena_assert(i<m.bytes); catena_gpu_check(@GPU@Memcpy(m.data+i,&x,1,@GPU@MemcpyHostToDevice));
 }
-struct catena_nat_upload {
-    uint32_t* p; uint64_t count;
-    explicit catena_nat_upload(const catena_nat& x): p(nullptr),count(x.n) {
-        if(count) { catena_gpu_check(@GPU@Malloc(reinterpret_cast<void**>(&p),x.n*sizeof(uint32_t)));
-            catena_gpu_check(@GPU@Memcpy(p,x.p,x.n*sizeof(uint32_t),@GPU@MemcpyHostToDevice)); }
-    }
-    ~catena_nat_upload() { if(p)catena_gpu_check(@GPU@Free(p)); }
-    catena_nat_upload(const catena_nat_upload&)=delete;
-    catena_nat_upload& operator=(const catena_nat_upload&)=delete;
-    catena_nat_view view() const { return {p,count}; }
-};
 inline size_t catena_shared_append(size_t& total,uint64_t bytes) {
     catena_assert(bytes<=SIZE_MAX-total); size_t offset=total; total+=size_t(bytes); return offset;
 }

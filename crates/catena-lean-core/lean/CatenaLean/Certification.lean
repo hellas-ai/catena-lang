@@ -60,7 +60,7 @@ theorem branch (evaluates : ∃ value, condition.eval initial.store ctx = some v
       · intro _ _ h; exact h
     · exact .consequence (fun _ _ h => h.1.2) proof (fun _ _ h => h) (fun _ _ h => h)
 
-/-- The return rule preserves all ABI buffer ownership, including on rejected configurations. -/
+/-- The return rule preserves all ABI mem ownership, including on rejected configurations. -/
 theorem abi_return (args : ABIArguments parameters) (bytes : Address → BitVec 8)
     (evaluated : evalArgs args.store expressions ctx = some values)
     (finish : ∀ heap, ABI.postcondition args (.returned values) heap → post (.returned values) heap) :

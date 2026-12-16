@@ -42,5 +42,15 @@ theorem arena_boundsFor (valid : ValidLength n) : 0 < arenaBytes n ∧ arenaByte
     intermediateSize, kvHeads, headDim, vocabularySize, layerCount]
   omega
 
+/-- The runtime expression is modular; its checked length bound makes the
+result equal to the mathematical arena extent. -/
+theorem requiredBytes_eval (length : s "n" = .u64 n) :
+    requiredBytes.eval s ctx = some (.u64 (BitVec.ofNat 64 (arenaBytes n.toNat))) := by
+  have word : n = BitVec.ofNat 64 n.toNat := by simp
+  simp only [requiredBytes, lit, AExpr.eval, length, Value.localValue,
+    Value.arithmetic, ArithmeticOp.evalUInt, bind, Option.bind_some, Option.map_some]
+  rw [word, ← BitVec.ofNat_mul, ← BitVec.ofNat_add, arenaBytes_affine]
+  simp
+
 
 end CatenaLean.Models.SmolLM2.Internal

@@ -73,14 +73,15 @@ structure ExternalBehavior (sig : Signature) where
 
 /-- Decode a raw value without changing its machine type. -/
 def Value.asTyped : (type : ValueType) → Value → Option type.Denote
+  | .bool, .bool x => some x
+  | .u16, .u16 x => some x
+  | .u32, .u32 x => some x
   | .u8, .u8 x => some x
   | .u64, .u64 x => some x
-  | .nat, .nat x => some x
-  | .buffer, .buffer x => some x
+  | .mem, .mem x => some x
   | .f32, .f32 x => some x
   | .bf16, .bf16 x => some x
   | .grid, .grid x => some x
-  | .mem, .mem x => some x
   | .shared, .shared x => some x
   | _, _ => none
 

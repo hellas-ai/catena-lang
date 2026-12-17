@@ -21,6 +21,9 @@ specification, pass its path to `up` on first creation.
 
 ## Build and select an image
 
+Pushes to `catena2` temporarily build and publish the image. Remove this push
+trigger once the workflow is available on the default branch.
+
 In GitHub Actions, open **RunPod Image → Run workflow** and select the branch to
 build. The workflow must be present on the default branch to appear in the manual
 workflow menu, and the selected branch must contain the Dockerfile and workflow.
@@ -117,7 +120,7 @@ See [RunPod's restart documentation](https://docs.runpod.io/pods/troubleshooting
 ## Image contents
 
 The [image workflow](../.github/workflows/docker.yml) builds and publishes the
-[Dockerfile](dev-image/Dockerfile) only when manually triggered. The build stage
+[Dockerfile](dev-image/Dockerfile) when manually triggered or on pushes to `catena2`. The build stage
 uses Rust and the pinned Lean toolchain to compile the full Catena CLI. The
 execution stage contains that binary, CUDA with a host C++ compiler, SSH and
 rsync. It checks that the binary runs without the build stage's toolchains.

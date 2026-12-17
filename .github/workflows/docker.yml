@@ -2,6 +2,10 @@ name: RunPod Image
 
 on:
   workflow_dispatch:
+  # Temporary: allow image builds before this workflow reaches the default branch.
+  push:
+    branches:
+      - catena2
 
 env:
   REGISTRY: ghcr.io

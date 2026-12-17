@@ -12,13 +12,20 @@ matching private key path and keep that file owned by you with mode `600`:
 
 ```sh
 install -m 600 runpod/.env.runpod.example runpod/.env
-# Edit runpod/.env: RUNPOD_API_KEY and RUNPOD_SSH_KEY.
+# Edit runpod/.env: RUNPOD_API_KEY, RUNPOD_SSH_KEY, RUNPOD_REGISTRY_AUTH_ID.
 ```
 
-The [pod specification](pod.catena-dev.example.json) selects the public development
-image and candidate GPUs. Registry credentials are not required. Review the GPU
+`RUNPOD_REGISTRY_AUTH_ID` is required: set it to your private registry credential
+ID from RunPod. `up` applies it when creating a pod or resuming a stopped pod.
+
+The [pod specification](pod.catena-dev.example.json) selects the development
+image and GPU constraints. With `gpu.id` omitted, `up` tries available NVIDIA
+GPUs from cheapest to most expensive using current catalog prices, keeping the
+configured cloud and resource constraints. It advances only on a capacity
+rejection. Set `gpu.id` to pin a GPU. Automatic selection needs `catalog:read`
+API access; storage costs are additional. Review the GPU
 and disk configuration before `up`, which creates a billable pod. To use a custom
-specification, pass its path to `up` on first creation.
+specification, use the RunPod API v2 format and pass its path to `up` on first creation.
 
 ## Build and select an image
 

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run generated modules using the CLI installed in the pod image. Requires bash, git, curl, jq, rsync, SSH, flock.
+# Do not trace credentials, even when invoked with bash -x/-v.
+set +x +v
 set -euo pipefail
+umask 077
 
 usage() {
   cat <<'HELP'
@@ -34,16 +37,25 @@ no_symlinks() {
     [[ ! -L "$current" ]] || fail "symlink not allowed: $current"
   done
 }
+private_file() {
+  local mode
+  [[ -f "$1" && -O "$1" ]] || fail "$2 must be a regular file owned by the current user"
+  mode=$(stat -Lc '%a' -- "$1")
+  (( (8#$mode & 077) == 0 )) || fail "$2 must not be accessible to group/others; use chmod 600 on that file"
+}
 env_file=${RUNPOD_ENV_FILE:-$root/runpod/.env}
 if [[ -f "$env_file" ]]; then
-  set -a
+  private_file "$env_file" 'RunPod configuration'
+  # This is trusted local shell configuration, never a downloaded env file.
   # shellcheck source=/dev/null
   source "$env_file"
-  set +a
+  set +x +v
 elif [[ -n "${RUNPOD_ENV_FILE:-}" ]]; then
   fail "configuration file not found: $env_file"
 fi
-for tool in git curl jq rsync ssh flock; do
+# The token is used only inside api(), not inherited by SSH/rsync subprocesses.
+export -n RUNPOD_API_KEY
+for tool in git curl jq rsync ssh flock stat; do
   command -v "$tool" >/dev/null || fail "required tool missing: $tool"
 done
 state=$(git rev-parse --git-path runpod)
@@ -56,12 +68,16 @@ if [[ ! -f "$state/workspace" ]]; then
   printf 'catena-%s\n' "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" > "$state/workspace"
 fi
 workspace="/workspace/$(cat "$state/workspace")"
-api_url=${RUNPOD_API_URL:-https://rest.runpod.io/v1}
+api_url=https://rest.runpod.io/v1
 api() {
   [[ -n "${RUNPOD_API_KEY:-}" ]] || fail 'set RUNPOD_API_KEY in runpod/.env'
-  curl --fail-with-body --silent --show-error --connect-timeout 15 --max-time 60 \
+  [[ "$RUNPOD_API_KEY" != *$'\n'* && "$RUNPOD_API_KEY" != *$'\r'* ]] || fail 'invalid API key'
+  # Header travels through a pipe, never argv. Ignore ~/.curlrc; reject plaintext
+  # transport and do not print response bodies on errors (they may echo secrets).
+  curl -q --fail --silent --show-error --proto '=https' --tlsv1.2 \
+    --connect-timeout 15 --max-time 60 \
     --request "$1" --url "$api_url/$2" \
-    --header "Authorization: Bearer $RUNPOD_API_KEY" "${@:3}"
+    --header @<(printf 'Authorization: Bearer %s\n' "$RUNPOD_API_KEY") "${@:3}"
 }
 selected() {
   [[ -s "$state/pod" ]] || fail 'no pod selected; run scripts/runpod.sh up'
@@ -69,8 +85,13 @@ selected() {
   [[ "$pod" =~ ^[a-zA-Z0-9_-]+$ ]] || fail 'invalid saved pod ID'
 }
 ssh_options() {
-  [[ -f "${RUNPOD_SSH_KEY:-$HOME/.ssh/id_ed25519}" ]] || fail 'set RUNPOD_SSH_KEY to your private key'
-  ssh_args=(-i "${RUNPOD_SSH_KEY:-$HOME/.ssh/id_ed25519}" -o IdentitiesOnly=yes
+  [[ -n "${RUNPOD_SSH_KEY:-}" ]] || fail 'set RUNPOD_SSH_KEY to your private key'
+  private_file "$RUNPOD_SSH_KEY" 'SSH private key'
+  ssh_args=(-F /dev/null -i "$RUNPOD_SSH_KEY" -o IdentitiesOnly=yes
+    -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes
+    -o PermitLocalCommand=no -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
+    -o "UserKnownHostsFile=\"$state/known_hosts\"" -o GlobalKnownHostsFile=/dev/null
+    -o "HostKeyAlias=runpod-${pod:-unselected}"
     -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10
     -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
 }
@@ -143,10 +164,13 @@ case "$command" in
         del(._comment, .containerRegistryAuthId)
         | if $image != "" then .imageName = $image else . end
       ' "$spec")
-      info=$(api POST pods --header 'Content-Type: application/json' --data-binary "$payload")
+      info=$(printf '%s' "$payload" | api POST pods --header 'Content-Type: application/json' --data-binary @-)
       pod=$(jq -er '.id | select(type == "string" and length > 0)' <<< "$info")
       printf '%s\n' "$pod" > "$state/pod"
     fi
+    # Select a per-pod host-key identity now that creation/resume resolved the ID.
+    selected
+    ssh_options
     timeout=${RUNPOD_READY_TIMEOUT:-300}
     [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || fail 'RUNPOD_READY_TIMEOUT must be a positive number of seconds'
     deadline=$((SECONDS + timeout))
@@ -155,9 +179,9 @@ case "$command" in
       (( SECONDS < deadline )) || fail "SSH readiness timed out; pod $pod remains selected (status/stop available)"
       sleep 3
     done
-    echo "Ready: $pod ($host:$port), image $(jq -r .imageName <<< "$info"), workspace $workspace"
+    echo "Ready: pod $pod, image $(jq -r .imageName <<< "$info")"
     ;;
-  status) [[ $# == 0 ]] || fail 'usage: runpod status'; selected; api GET "pods/$pod" | jq .;;
+  status) [[ $# == 0 ]] || fail 'usage: runpod status'; selected; api GET "pods/$pod" | jq '{id, name, desiredStatus, imageName}';;
   exec)
     [[ "${1:-}" == -- ]] || fail 'usage: runpod exec -- command [args...]'
     shift
@@ -200,12 +224,13 @@ case "$command" in
       rsync -rlptz -s -e "$(transport)" -- "root@$host:$workspace/$1" "$2"
     fi
     ;;
-  stop) [[ $# == 0 ]] || fail 'usage: runpod stop'; selected; api POST "pods/$pod/stop";;
+  stop) [[ $# == 0 ]] || fail 'usage: runpod stop'; selected; api POST "pods/$pod/stop" >/dev/null; echo "Stopped pod $pod";;
   delete)
     [[ $# == 1 && "$1" == --yes ]] || fail 'usage: runpod delete --yes (deletes the pod volume)'
     selected
-    api DELETE "pods/$pod"
+    api DELETE "pods/$pod" >/dev/null
     rm -f "$state/pod"
+    echo "Deleted pod $pod"
     ;;
   *) fail "unknown command: $command";;
 esac

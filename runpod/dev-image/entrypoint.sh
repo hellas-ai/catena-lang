@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
+set +x +v
 set -euo pipefail
+umask 077
 
 mkdir -p /run/sshd /root/.ssh
 chmod 700 /root/.ssh
@@ -10,9 +12,12 @@ if [[ -n "${PUBLIC_KEY:-}" ]]; then
   printf '%s\n' "$PUBLIC_KEY" > /root/.ssh/authorized_keys
 fi
 
-if [[ -f /root/.ssh/authorized_keys ]]; then
-  chmod 600 /root/.ssh/authorized_keys
+if [[ ! -s /root/.ssh/authorized_keys ]]; then
+  echo 'No SSH public key configured; refusing to start sshd.' >&2
+  exit 1
 fi
+chmod 600 /root/.ssh/authorized_keys
+unset PUBLIC_KEY
 
 ssh-keygen -A
 exec /usr/sbin/sshd -D -e

@@ -7,10 +7,11 @@ inputs are uploaded; no repository source is synchronized to the pod.
 ## Setup
 
 Install Bash, Git, curl, jq, rsync, OpenSSH and flock locally (Linux).
-Add your SSH public key to your RunPod account, then configure the matching key:
+Add your SSH public key to your RunPod account. Set `RUNPOD_SSH_KEY` to the
+matching private key path and keep that file owned by you with mode `600`:
 
 ```sh
-cp runpod/.env.runpod.example runpod/.env
+install -m 600 runpod/.env.runpod.example runpod/.env
 # Edit runpod/.env: RUNPOD_API_KEY and RUNPOD_SSH_KEY.
 ```
 
@@ -124,10 +125,6 @@ The [image workflow](../.github/workflows/docker.yml) builds and publishes the
 uses Rust and the pinned Lean toolchain to compile the full Catena CLI. The
 execution stage contains that binary, CUDA with a host C++ compiler, SSH and
 rsync. It checks that the binary runs without the build stage's toolchains.
-
-The [Docker build context](dev-image/Dockerfile.dockerignore) allows only build
-inputs from the CI checkout; Git metadata, local configuration, and build outputs
-are excluded. Source code is not copied into the execution image.
 
 Check shell syntax locally:
 

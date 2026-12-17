@@ -19,9 +19,14 @@
 !runpod/
 !runpod/dev-image/
 !runpod/dev-image/entrypoint.sh
+!runpod/dev-image/sshd_config
 **/.git
 **/.lake
 **/target
 **/.env*
 **/*.pem
 **/*.key
+**/.ssh
+**/id_*
+**/authorized_keys
+**/known_hosts*

@@ -14,8 +14,8 @@ private def ceilTiles (size : AExpr) : AExpr :=
 
 /-- Row-major u8 tiled matmul using modulo-256 arithmetic and partial tiles.
 Reads global buffers `a`, `b`, writes `c`, and uses per-block scratch `shared`.
-Dimensions `m`, `n`, `k`, and `tile` are u64 locals. See `Pre` and `contract`
-for the obligations on a host caller. -/
+Dimensions `m`, `n`, `k`, and `tile` are u64 locals. The caller supplies
+the grid and shared scratch; `kernel_certificate` proves the kernel obligations. -/
 def kernelBody : Stmt :=
   let less := fun a b => BExpr.not (.le b a)
   sequence [
@@ -55,11 +55,5 @@ def kernelBody : Stmt :=
     .ifThenElse (.and (less (v "row") (v "m")) (less (v "col") (v "n")))
       (.write ⟨"c", .add (.mul (v "row") (v "n")) (v "col")⟩ (v "acc")) .skip,
     .ret []]
-
-/-- Launch on the caller's `g` grid, allocating two shared tiles per block.
-The host continues normally after the launch; the kernel's return is local. -/
-def launch : Stmt :=
-  .parallelFor "g" kernelBody
-    [⟨"shared", .mul (.lit 2) (.mul (v "tile") (v "tile"))⟩]
 
 end CatenaLean.Stdlib.TiledMatmul

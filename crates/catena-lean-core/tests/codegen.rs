@@ -981,3 +981,107 @@ int main() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires CATENA_TEST_EXPORT for the runtime tiled-matmul example"]
+fn tiled_matmul_runtime_example_matches_reference() {
+    check_matmul_example(
+        "CATENA_TEST_EXPORT",
+        "CatenaLean.RuntimeExamples.TiledMatmul.program",
+        true,
+    );
+}
+
+#[test]
+#[ignore = "requires CATENA_TEST_NAIVE_EXPORT for the runtime naive-matmul example"]
+fn naive_matmul_runtime_examples_match_reference() {
+    check_matmul_example(
+        "CATENA_TEST_NAIVE_EXPORT",
+        "CatenaLean.RuntimeExamples.NaiveMatmul.program",
+        false,
+    );
+}
+
+fn check_matmul_example(export_variable: &str, program_name: &str, tiled: bool) {
+    let bytes = fs::read(std::env::var(export_variable).unwrap()).unwrap();
+    let core = catena_lean_core::LeanCore::bundled().unwrap();
+    let program = core.load_program(&bytes, program_name).unwrap();
+    let p: ast::Program =
+        serde_json::from_value(core.inspect_test_program(&program).unwrap()["ast"].clone())
+            .unwrap();
+    for dialect in [Dialect::Cuda, Dialect::Hip] {
+        let module = codegen(&p, "tiled", dialect).unwrap();
+        assert_eq!(module.source.matches("__global__ void").count(), 1);
+        if !tiled {
+            let kernel = module
+                .source
+                .split("__global__ void")
+                .nth(1)
+                .unwrap()
+                .split("extern \"C\"")
+                .next()
+                .unwrap();
+            assert_eq!(kernel.matches("if (").count(), 1);
+            assert!(!kernel.contains("__syncthreads"));
+            assert!(!kernel.contains("extern __shared__"));
+        }
+        let harness = r#"
+int main() {
+    // Exact tiles; partial rows/columns/reduction; rectangular shapes; tile=1;
+    // and tiles larger than the matrices. Exercise wrapping u8 arithmetic.
+    const uint64_t shapes[][4] = {
+        {2,4,3,2}, {3,5,3,2}, {4,6,8,2}, {4,6,3,2}, {3,5,7,2}, {3,4,4,2}, {4,3,4,2}, {4,4,3,2},
+        {2,3,4,1}, {2,3,1,4}, {1,1,1,1}, {3,3,3,2}, {6,3,9,3}
+    };
+    for(auto &shape : shapes) for(unsigned seed=0;seed<2;++seed) {
+        const auto m=shape[0], n=shape[1], k=shape[2], tile=shape[3];
+        void *ap,*bp,*cp; cudaMalloc(&ap,m*k); cudaMalloc(&bp,k*n); cudaMalloc(&cp,m*n);
+        auto a=static_cast<uint8_t*>(ap), b=static_cast<uint8_t*>(bp);
+        std::vector<uint8_t> expected(m*n,0);
+        for(size_t i=0;i<m*k;++i) a[i]=uint8_t(i*17+201+seed);
+        for(size_t i=0;i<k*n;++i) b[i]=uint8_t(i*13+129+seed);
+        for(size_t i=0;i<m;++i) for(size_t j=0;j<n;++j)
+            for(size_t q=0;q<k;++q) expected[i*n+j]=uint8_t(expected[i*n+j]+a[i*k+q]*b[q*n+j]);
+        cudaMemset(cp,77,m*n);
+        uint64_t status=99; catena_memory out{};
+        catena_fn_tiled({a,m*k,1},{b,k*n,2},{static_cast<uint8_t*>(cp),m*n,3},m,n,k,tile,&status,&out);
+        catena_assert(status==0 && out.data==cp && out.identity==3 && out.bytes==m*n);
+        for(size_t i=0;i<m*n;++i) catena_assert(out.data[i]==expected[i]);
+        catena_assert(test_allocations.size()==1);
+        cudaFree(out.data);
+        catena_assert(test_allocations.empty());
+    }
+    auto reject = [](uint64_t m,uint64_t n,uint64_t k,uint64_t tile,
+                     uint64_t asize,uint64_t bsize,uint64_t csize) {
+        catena_memory args[3];
+        const uint64_t lengths[]={asize,bsize,csize};
+        for(unsigned i=0;i<3;++i) {
+            void *ptr=nullptr; if(lengths[i]) { cudaMalloc(&ptr,lengths[i]); cudaMemset(ptr,77,lengths[i]); }
+            args[i]={static_cast<uint8_t*>(ptr),lengths[i],i+1};
+        }
+        uint64_t status=99; catena_memory out{};
+        catena_fn_tiled(args[0],args[1],args[2],m,n,k,tile,&status,&out);
+        catena_assert(status==1 && out.data==args[2].data && out.bytes==args[2].bytes && out.identity==3);
+        for(size_t i=0;i<out.bytes;++i) catena_assert(out.data[i]==77);
+        if(out.data) cudaFree(out.data);
+        catena_assert(test_allocations.empty());
+    };
+    // Each ABI length is checked, including empty and oversized allocations.
+    for(unsigned bad=0;bad<3;++bad) for(int offset : {-1,0,1}) {
+        uint64_t lengths[]={12,18,24};
+        lengths[bad]=offset==0 ? 0 : lengths[bad]+offset;
+        reject(4,6,3,2,lengths[0],lengths[1],lengths[2]);
+    }
+    // Invalid dimensions are rejected before rounding, multiplication, or division.
+    for(unsigned bad=0;bad<4;++bad)
+        for(uint64_t value : {uint64_t(0),uint64_t(1)<<31,UINT64_MAX}) {
+            uint64_t dims[]={3,3,3,2}; dims[bad]=value;
+            reject(dims[0],dims[1],dims[2],dims[3],9,9,9);
+        }
+    // The highest supported dimension passes the range check, then fails size checks.
+    reject((uint64_t(1)<<31)-1,3,3,2,9,9,9);
+}
+"#;
+        run_cpp(&module.source, harness, dialect);
+    }
+}

@@ -1,0 +1,11 @@
+name = "naive_matmul_example"
+version = "0.1.0"
+defaultTargets = ["NaiveMatmulExample"]
+
+[[require]]
+name = "catena_lean"
+path = "../../../catena-lean-core/lean"
+
+[[lean_lib]]
+name = "NaiveMatmulExample"
+roots = ["Program", "Certificate", "Proofs.Host"]

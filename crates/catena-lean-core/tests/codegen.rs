@@ -917,3 +917,67 @@ fn gpu_restrictions_are_checked_after_loading_general_statements() {
             .contains("allocation/free inside loops")
     );
 }
+
+#[test]
+fn launches_in_branches_and_loops_keep_separate_bodies() {
+    let cell = || Location {
+        memory: "m".into(),
+        index: A::Thread(ThreadField::ThreadId),
+    };
+    let add = |amount: u8| {
+        S::ParallelFor(
+            "g".into(),
+            Box::new(sequence(vec![
+                S::Read("byte".into(), cell()),
+                S::Write(
+                    cell(),
+                    Box::new(A::Add(
+                        var("byte"),
+                        Box::new(A::Lit(V::U8(amount.to_string()))),
+                    )),
+                ),
+            ])),
+            vec![],
+        )
+    };
+    let p = program(
+        vec![parameter("m", T::Mem), parameter("pick", T::U64)],
+        sequence(vec![
+            S::Call(vec!["g".into()], "grid.make".into(), vec![*u(1), *u(4)]),
+            S::IfThenElse(
+                Box::new(B::Eq(var("pick"), u(0))),
+                Box::new(add(2)),
+                Box::new(add(5)),
+            ),
+            S::Assign("i".into(), u(0)),
+            S::WhileDo(
+                Box::new(B::Not(Box::new(B::Eq(var("i"), u(3))))),
+                Box::new(sequence(vec![
+                    add(1),
+                    S::Assign("i".into(), Box::new(A::Add(var("i"), u(1)))),
+                ])),
+            ),
+            S::Ret(vec![*var("m"), *var("i")]),
+        ]),
+    );
+    for dialect in [Dialect::Cuda, Dialect::Hip] {
+        let module = codegen(&p, "nested", dialect).unwrap();
+        assert_eq!(module.source.matches("__global__ void").count(), 3);
+        run_cpp(
+            &module.source,
+            r#"
+int main() {
+    for(uint64_t pick=0; pick<2; ++pick) {
+        void *ptr; cudaMalloc(&ptr,4); cudaMemset(ptr,0,4);
+        catena_memory out{}; uint64_t count=0;
+        catena_fn_nested({static_cast<uint8_t*>(ptr),4,99},pick,&out,&count);
+        catena_assert(out.data==ptr && out.identity==99 && count==3);
+        for(size_t i=0;i<4;++i) catena_assert(out.data[i]==(pick ? 8 : 5));
+        cudaFree(out.data);
+        catena_assert(test_allocations.empty() && test_free_calls==pick+1);
+    }
+}"#,
+            dialect,
+        );
+    }
+}

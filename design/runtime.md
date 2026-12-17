@@ -67,6 +67,11 @@ memory/GPU operations return structured `Error` values.
 
 ## Generated native support
 
+Codegen recursively lowers the program into structured expressions, instructions,
+and functions. `emit` appends instructions; branches and loops collect nested
+bodies. A separate renderer formats this representation as CUDA/HIP C++, including
+function signatures, launches, and native support headers.
+
 Codegen embeds C++ support for the features used by a program:
 
 | Header | Role |

@@ -1,6 +1,6 @@
 import CatenaLean.Stdlib
 
-namespace CatenaLean.RuntimeExamples.TiledMatmul
+namespace CatenaLean.E2E.TiledMatmul
 
 -- Row-major u8 matrices: A[m,k], B[k,n], C[m,n]. Dimensions are ABI inputs;
 -- positive values below 2^31 keep all rounded sizes/products within u64.
@@ -48,4 +48,4 @@ def post (args : ABIArguments program.parameters) (result : Outcome) (heap : Hea
   ∃ a b c m n k tile, args = arguments a b c m n k tile ∧
     result = .returned [.u64 (if accepts a b c m n k tile then 0 else 1), .mem c]
 
-end CatenaLean.RuntimeExamples.TiledMatmul
+end CatenaLean.E2E.TiledMatmul

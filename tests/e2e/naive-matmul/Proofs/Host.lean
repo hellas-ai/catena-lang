@@ -1,60 +1,16 @@
 import Program
 
-namespace CatenaLean.RuntimeExamples.TiledMatmul
+namespace CatenaLean.E2E.NaiveMatmul
 open Certification Stdlib.TiledMatmul
 set_option maxRecDepth 4096
 set_option maxHeartbeats 1000000
 set_option linter.unusedSimpArgs false
 
 
-/-- Full matrix ownership, no outstanding tokens, and exhausted loop credits.
-The contents are unconstrained: this is not a numerical correctness assertion. -/
+
+/-- Restored permissions; output values are unconstrained. -/
 def matrixPost (a b c : MemRef) (m n k : Nat) : Assertion := fun _ r =>
-  MatrixOwnership a b c m n k r ∧ r.TokenFree ∧ r.credits = 0
-
-theorem launch_derivation (dimensions : ValidDimensions m n k tile)
-    (separateA : c ≠ a) (separateB : c ≠ b)
-    (bindA : env "a" = some (.global, a)) (bindB : env "b" = some (.global, b))
-    (bindC : env "c" = some (.global, c))
-    (mEq : state "m" = .u64 (BitVec.ofNat 64 m))
-    (tileEq : state "tile" = .u64 (BitVec.ofNat 64 tile))
-    (nEq : state "n" = .u64 (BitVec.ofNat 64 n))
-    (kEq : state "k" = .u64 (BitVec.ofNat 64 k))
-    (gridEq : state "g" = .grid (launchGrid m n tile)) (bytes : Address → BitVec 8) :
-    HostDerives scale fs env
-      (fun s r => s = state ∧ r = initialResource a b c m n k tile bytes)
-      (.parallelFor "g" kernelBody [⟨"shared", .mul (.lit 2) (.mul (.var "tile") (.var "tile"))⟩])
-      (matrixPost a b c m n k) R := by
-  apply HostDerives.allocatedParallelFor
-  refine ⟨by decide, ?_⟩
-  rintro s owned ⟨rfl, rfl⟩
-  have sizeBound : 2 * (tile * tile) < 2^64 := by
-    simpa only [Nat.mul_assoc] using dimensions.sharedBound
-  refine ⟨launchGrid m n tile, [("shared", 2 * (tile * tile))], gridEq,
-    launchGrid_bounded dimensions, ?_, by simp, ?_⟩
-  · simp [SharedDecl.evaluate, AExpr.eval, tileEq, Value.localValue, Value.arithmetic, ArithmeticOp.evalUInt,
-      ← BitVec.ofNat_mul, Nat.mod_eq_of_lt sizeBound]
-  · intro layout matching _ initial
-    have count : layout.regions.length = 1 := by
-      simpa using congrArg List.length matching.1
-    obtain ⟨region, regions⟩ := List.length_eq_one_iff.mp count
-    rcases region with ⟨name, scratch, size⟩
-    have equal : name = "shared" ∧ size = 2 * (tile * tile) := by
-      simpa only [regions, List.map_cons, List.map_nil, List.cons.injEq, Prod.mk.injEq, and_true] using matching.1
-    rcases equal with ⟨rfl, rfl⟩
-    have cells : layout.cells (launchGrid m n tile) = scratchCells scratch (launchGrid m n tile) := by
-      simp [SharedLayout.cells, regions, scratchCells, launchGrid]
-    have ba : layout.memories env "a" = some (.global, a) := by
-      simpa [SharedLayout.memories, regions, MemoryEnv.bind] using bindA
-    have bb : layout.memories env "b" = some (.global, b) := by
-      simpa [SharedLayout.memories, regions, MemoryEnv.bind] using bindB
-    have bc : layout.memories env "c" = some (.global, c) := by
-      simpa [SharedLayout.memories, regions, MemoryEnv.bind] using bindC
-    have bs : layout.memories env "shared" = some (.shared, scratch) := by
-      simp [SharedLayout.memories, regions, MemoryEnv.bind]
-    simpa only [cells, matrixPost] using kernel_certificate (fs := fs) dimensions separateA separateB
-      ⟨ba, bb, bc, bs, mEq, tileEq, nEq, kEq⟩ bytes initial
-
+  MatrixOwnership a b c m n k r ∧ r.TokenFree
 
 -- Refer to the successful branch without defining a second executable body.
 private def successBody : Stmt :=
@@ -91,29 +47,10 @@ theorem checked_dimensions (m n k tile : Nat)
 
 theorem argument_resource (a b c : MemRef) (m n k tile : BitVec 64) (bytes : Address → BitVec 8) :
     (arguments ⟨a, m.toNat*k.toNat⟩ ⟨b, k.toNat*n.toNat⟩ ⟨c, m.toNat*n.toNat⟩ m n k tile).ownedResource
-      scale bytes (loopCredits m.toNat n.toNat k.toNat tile.toNat) =
-      initialResource a b c m.toNat n.toNat k.toNat tile.toNat bytes := by
+      scale bytes (threadCount m.toNat n.toNat tile.toNat * k.toNat) =
+      Stdlib.NaiveMatmul.initialResource a b c m.toNat n.toNat k.toNat tile.toNat bytes := by
   simp [arguments, ABIArguments.ownedResource, ABIArguments.memories, Values.toList,
-    Value.ofTyped, Mem.cells, initialResource, globalCells, matrixCells, Resource.allocate, Resource.empty]
-
--- Frame the caller's store across the launch; kernel locals do not modify it.
-theorem launch_preserves_store (command : Stmt) (unchanged : modified command = [])
-    (proof : HostDerives Stdlib.TiledMatmul.scale fs env P command Q
-    (fun _ _ => False)) (valid : owned.Valid Stdlib.TiledMatmul.scale) (held : P state owned) :
-    HostDerives Stdlib.TiledMatmul.scale fs env (fun s r => s = state ∧ r = owned) command
-      (fun s r => s = state ∧ Q s r) (fun _ _ => False) := by
-  have stable : Stable (modified command) (fun s r => s = state ∧ r = Resource.empty) := by
-    intro s s' r same h
-    have eq : s = s' := funext (fun x => same x (by simp [unchanged]))
-    simpa [← eq] using h
-  apply HostDerives.consequence ?_ (HostDerives.frame stable proof) ?_ ?_
-  · rintro s r ⟨rfl, rfl⟩
-    exact ⟨_, Resource.empty, Resource.join_empty valid, held, rfl, rfl⟩
-  · rintro s r ⟨part, frame, joined, post, rfl, rfl⟩
-    have eq := Resource.join_unique joined (Resource.join_empty joined.leftValid)
-    exact ⟨rfl, eq ▸ post⟩
-  · rintro vs r ⟨_, _, _, impossible, _⟩
-    exact impossible.elim
+    Value.ofTyped, Mem.cells, Stdlib.NaiveMatmul.initialResource, globalCells, matrixCells, Resource.allocate, Resource.empty]
 
 /-- The existing grid primitive carries no memory effects; frame all ABI resources. -/
 theorem make_grid (grid : Grid) (bounded : grid.Bounded)
@@ -176,18 +113,17 @@ theorem success (a b c : MemRef) (m n k tile : BitVec 64)
       successBody (args.initialState bytes) (post args) := by
   dsimp only
   let args := arguments ⟨a, m.toNat*k.toNat⟩ ⟨b, k.toNat*n.toNat⟩ ⟨c, m.toNat*n.toNat⟩ m n k tile
-  let owned := initialResource a b c m.toNat n.toNat k.toNat tile.toNat bytes
+  let owned := Stdlib.NaiveMatmul.initialResource a b c m.toNat n.toNat k.toNat tile.toNat bytes
   let env := MemoryEnv.bindArgs program.parameters args.values.toList
   let grid := launchGrid m.toNat n.toNat tile.toNat
   let caller := args.store.update "g" (.grid grid)
   have launch : HostDerives scale Stdlib.functions env
-      (fun s r => s = caller ∧ r = owned) (.parallelFor "g" kernelBody
-        [⟨"shared", .mul (.lit 2) (.mul (.var "tile") (.var "tile"))⟩])
+      (fun s r => s = caller ∧ r = owned) (.parallelFor "g" Stdlib.NaiveMatmul.kernelBody)
       (fun s r => s = caller ∧ matrixPost a b c m.toNat n.toNat k.toNat s r) (fun _ _ => False) := by
-    apply launch_preserves_store _ rfl
-      (P := fun s r => s = caller ∧ r = owned)
-      (valid := initialResource_valid) (held := ⟨rfl, rfl⟩)
-    apply launch_derivation (tile := tile.toNat) (bytes := bytes) dimensions ca cb <;>
+    apply HostDerives.parallelFor
+    rintro s r ⟨rfl, rfl⟩
+    refine ⟨grid, by simp [caller, State.update], launchGrid_bounded dimensions, ?_⟩
+    apply Stdlib.NaiveMatmul.kernel_certificate dimensions ca cb <;>
       simp [env, args, arguments, program, caller, grid, ABIArguments.store, Values.toList,
         Value.ofTyped, MemoryEnv.bindArgs, MemoryEnv.bind, Value.memoryBinding,
         State.bind, State.update, Value.localValue]
@@ -196,7 +132,7 @@ theorem success (a b c : MemRef) (m n k tile : BitVec 64)
       (fun vs r => vs = [.u64 0, .mem ⟨c, m.toNat*n.toNat⟩] ∧
         matrixPost a b c m.toNat n.toNat k.toNat caller r) := by
     dsimp only [successBody, program]
-    apply HostDerives.seq (make_grid grid (launchGrid_bounded dimensions) ?_ ?_ initialResource_valid)
+    apply HostDerives.seq (make_grid grid (launchGrid_bounded dimensions) ?_ ?_ Stdlib.NaiveMatmul.initialResource_valid)
     · apply HostDerives.seq (HostDerives.consequence (fun _ _ h => h) launch
         (fun _ _ h => h) (fun _ _ h => h.elim))
       apply HostDerives.sequential (c := .ret [.lit (.u64 0), .var "c"]) trivial
@@ -224,16 +160,16 @@ theorem success (a b c : MemRef) (m n k tile : BitVec 64)
         State.bind, State.update, Value.localValue, Value.arithmetic, ArithmeticOp.evalUInt,
         grid, launchGrid, BitVec.ofNat_mul]
   have realizes := args.ownedResource_realizes (scale := scale) (bytes := bytes)
-    (credits := loopCredits m.toNat n.toNat k.toNat tile.toNat)
+    (credits := threadCount m.toNat n.toNat tile.toNat * k.toNat)
   rw [argument_resource] at realizes
-  apply ProgramValidity.of_command proof initialResource_valid
-    (by simp [owned, initialResource, Resource.TokenFree, Resource.empty, Resource.allocate])
+  apply ProgramValidity.of_command proof Stdlib.NaiveMatmul.initialResource_valid
+    (by simp [owned, Stdlib.NaiveMatmul.initialResource, Resource.TokenFree, Resource.empty, Resource.allocate])
     realizes ⟨rfl, rfl⟩
   intro result resource heap valid concrete outcome
   cases result with
   | normal _ => exact outcome.elim
   | returned vs =>
-    obtain ⟨rfl, ⟨values, memory⟩, tokens, _⟩ := outcome
+    obtain ⟨rfl, ⟨values, memory⟩, tokens⟩ := outcome
     refine ⟨?_, _, _, _, m, n, k, tile, rfl, ?_⟩
     case refine_2 => simp [accepts, range.1, range.2.1, range.2.2.1, range.2.2.2]
     refine ⟨_, rfl, scale, resource, valid, concrete, tokens, ?_⟩
@@ -342,4 +278,4 @@ theorem program_derivation (args : ABIArguments program.parameters) (initial : I
            simp only [accepts, decide_eq_false_iff_not]
            omega
 
-end CatenaLean.RuntimeExamples.TiledMatmul
+end CatenaLean.E2E.NaiveMatmul

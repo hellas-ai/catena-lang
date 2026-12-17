@@ -1,11 +1,11 @@
 import Proofs.Host
 
-namespace CatenaLean.RuntimeExamples.TiledMatmul
+namespace CatenaLean.E2E.NaiveMatmul
 
--- Covers every well-formed ABI input; the program checks dimensions and byte lengths itself.
+-- Covers every well-formed ABI input, including exact and partial launch coverage.
 def certificate : Certification.ProgramCertificate program.toProgram
     (ABI.precondition program.parameters) post where
   derivation := program_derivation
 
 #print axioms certificate
-end CatenaLean.RuntimeExamples.TiledMatmul
+end CatenaLean.E2E.NaiveMatmul

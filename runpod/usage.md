@@ -64,6 +64,17 @@ commit as the selected image when changing codegen or ABI conventions.
 
 ## Workflow
 
+Run the complete [end-to-end suite](../tests/e2e/usage.md) against the selected pod:
+
+```sh
+./scripts/e2e-tests.sh --runpod
+```
+
+This builds and generates locally, uploads modules and inputs, runs them, and
+compares the downloaded results. The pod must already be running.
+
+For individual programs, the manual steps are below.
+
 Generate the module locally using the full CLI. For development, export the
 example and skip certificate verification during code generation:
 
@@ -71,12 +82,12 @@ example and skip certificate verification during code generation:
 cargo build -p catena-cli
 mkdir -p build
 target/debug/catena lean export Certificate \
-  --project crates/catena-runtime/examples/naive-matmul \
-  --program CatenaLean.RuntimeExamples.NaiveMatmul.program \
-  --certificate CatenaLean.RuntimeExamples.NaiveMatmul.certificate \
+  --project tests/e2e/naive-matmul \
+  --program CatenaLean.E2E.NaiveMatmul.program \
+  --certificate CatenaLean.E2E.NaiveMatmul.certificate \
   -o build/naive-matmul.ndjson
 target/debug/catena codegen build/naive-matmul.ndjson \
-  --program CatenaLean.RuntimeExamples.NaiveMatmul.program \
+  --program CatenaLean.E2E.NaiveMatmul.program \
   --allow-unverified --target cuda --output-dir build/naive-matmul
 ```
 
@@ -88,7 +99,7 @@ After selecting the image, upload the generated module and inputs, then execute:
 
 ```sh
 ./scripts/runpod.sh push build/naive-matmul/ build/naive-matmul/
-./scripts/runpod.sh push crates/catena-runtime/examples/naive-matmul/perfect.json build/inputs.json
+./scripts/runpod.sh push tests/e2e/naive-matmul/inputs/perfect.json build/inputs.json
 ./scripts/runpod.sh exec -- catena runtime run build/naive-matmul \
   --inputs build/inputs.json \
   --output build/result.json

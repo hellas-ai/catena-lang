@@ -987,7 +987,7 @@ int main() {
 fn tiled_matmul_runtime_example_matches_reference() {
     check_matmul_example(
         "CATENA_TEST_EXPORT",
-        "CatenaLean.RuntimeExamples.TiledMatmul.program",
+        "CatenaLean.E2E.TiledMatmul.program",
         true,
     );
 }
@@ -997,7 +997,7 @@ fn tiled_matmul_runtime_example_matches_reference() {
 fn naive_matmul_runtime_examples_match_reference() {
     check_matmul_example(
         "CATENA_TEST_NAIVE_EXPORT",
-        "CatenaLean.RuntimeExamples.NaiveMatmul.program",
+        "CatenaLean.E2E.NaiveMatmul.program",
         false,
     );
 }

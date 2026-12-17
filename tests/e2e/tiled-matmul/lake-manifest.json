@@ -6,7 +6,7 @@
    "name": "catena_lean",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
-   "dir": "../../../catena-lean-core/lean",
+   "dir": "../../../crates/catena-lean-core/lean",
    "copy": false,
    "configFile": "lakefile.toml"}],
  "name": "tiled_matmul_example",

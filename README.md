@@ -6,3 +6,4 @@
   - [SmolLM2](models/SmolLM2/README.md)
   - [Qwen3](models/Qwen3/README.md)
 - [RunPod development](runpod/usage.md): generate locally and run on a GPU pod.
+- [End-to-end tests](tests/e2e/usage.md): run the complete pipeline locally or on RunPod.

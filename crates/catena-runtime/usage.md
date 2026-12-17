@@ -123,110 +123,11 @@ The response contains `status`, `entry`, `dialect`, and `execution`.
 returned allocations ordered by identity. Inputs not returned have been freed.
 The CLI explicitly downloads returned buffers; library calls do not.
 
-## Tiled-matmul example
+## End-to-end tests
 
-[Program.lean](examples/tiled-matmul/Program.lean) multiplies row-major `u8`
-matrices modulo 256. Its ABI inputs are `(mem a, mem b, mem c, u64 m, u64 n,
-u64 k, u64 tile)`, with byte lengths `m*k`, `k*n`, and `m*n`. Shapes cannot be
-uniquely recovered from buffer lengths, so callers provide the dimensions.
-
-The host checks `0 < m,n,k,tile < 2³¹` and the three byte lengths before launching.
-This range keeps rounded dimensions and all index products within `u64`.
-It creates `ceil(m/tile) * ceil(n/tile)` blocks of `tile²` threads with two shared
-tiles per block. The same predicated kernel handles perfect tiling and partial
-row, column, or reduction tiles; no divisibility constraint is required.
-The device must support the requested threads and shared memory per block.
-
-The program returns `(status, c)`: status 0 on success or 1 for invalid dimensions
-or lengths. Both paths return ownership of `c` and free `a` and `b`.
-
-The certificate proves safety, termination, and restored memory resources;
-numerical correctness is tested separately. From the repository root:
-
-```sh
-mkdir -p build
-catena lean export Certificate --project crates/catena-runtime/examples/tiled-matmul \
-  --program CatenaLean.RuntimeExamples.TiledMatmul.program \
-  --certificate CatenaLean.RuntimeExamples.TiledMatmul.certificate \
-  -o build/tiled-matmul.ndjson
-catena codegen build/tiled-matmul.ndjson \
-  --program CatenaLean.RuntimeExamples.TiledMatmul.program \
-  --certificate CatenaLean.RuntimeExamples.TiledMatmul.certificate \
-  --target cuda --output-dir build/tiled-matmul
-```
-
-Export builds the example; codegen verifies the certificate. Neither needs a GPU.
-With a CUDA toolkit and GPU, run the supplied [inputs](examples/tiled-matmul/inputs.json):
-
-```sh
-catena runtime run build/tiled-matmul \
-  --inputs crates/catena-runtime/examples/tiled-matmul/inputs.json \
-  -o build/tiled-matmul.result.json
-```
-
-The supplied inputs use `m=n=k=3`, `tile=2`. The returned buffer contains `[30,24,18,84,69,54,138,114,90]`.
-To check generated CUDA/HIP arithmetic, shared-memory synchronization, and error
-paths with the CPU GPU simulator instead:
-
-```sh
-CATENA_TEST_EXPORT="$PWD/build/tiled-matmul.ndjson" \
-  cargo test -p catena-lean-core --test codegen \
-  tiled_matmul_runtime_example_matches_reference -- --ignored
-```
-
-## Naive-matmul examples
-
-[Program.lean](examples/naive-matmul/Program.lean) launches
-`Stdlib.NaiveMatmul.kernelBody`. Each thread computes one `u8` output cell modulo
-256, reading directly from global memory without shared scratch or barriers.
-The ABI is `(a, b, c, m, n, k, tile) → (status, c)`, with the same positive
-`< 2³¹` dimension checks and exact matrix byte lengths as tiled matmul.
-
-Perfect and predicated coverage depend on the launched domain relative to the
-matrix extents, not a mode parameter. The host rounds the grid up to square
-blocks of `tile²` threads; the kernel checks `row < m` and `col < n` before access.
-
-| Inputs | Matrix output extent | Launched extent | Coverage |
-| --- | --- | --- | --- |
-| [perfect.json](examples/naive-matmul/perfect.json) | 2×4 | 2×4 | Every thread is in bounds. |
-| [predicated.json](examples/naive-matmul/predicated.json) | 3×5 | 4×6 | Out-of-bounds threads do no work. |
-
-Both inputs run the same program and certificate with `k=3`, `tile=2`.
-There is no divisibility requirement. Invalid dimensions or byte lengths return
-status 1 and preserve `c`; both paths return `c` and free `a` and `b`.
-The certificate proves safety, termination, and restored permissions, not
-numerical correctness. Supporting proofs are in `Proofs/`.
-
-Export and verify without a GPU:
-
-```sh
-catena lean export Certificate --project crates/catena-runtime/examples/naive-matmul \
-  --program CatenaLean.RuntimeExamples.NaiveMatmul.program \
-  --certificate CatenaLean.RuntimeExamples.NaiveMatmul.certificate \
-  -o build/naive-matmul.ndjson
-catena codegen build/naive-matmul.ndjson \
-  --program CatenaLean.RuntimeExamples.NaiveMatmul.program \
-  --certificate CatenaLean.RuntimeExamples.NaiveMatmul.certificate \
-  --target cuda --output-dir build/naive-matmul
-```
-
-With a CUDA GPU, run both input sets against that same module:
-
-```sh
-for inputs in predicated perfect; do
-  catena runtime run build/naive-matmul \
-    --inputs "crates/catena-runtime/examples/naive-matmul/${inputs}.json" \
-    -o "build/naive-matmul-${inputs}.result.json"
-done
-```
-
-Check numerical results, invalid inputs, and ownership using the CPU simulator:
-
-```sh
-CATENA_TEST_NAIVE_EXPORT="$PWD/build/naive-matmul.ndjson" \
-  cargo test -p catena-lean-core --test codegen \
-  naive_matmul_runtime_examples_match_reference -- --ignored
-```
+The [matmul tests](../../tests/e2e/usage.md) exercise Lean export, certificate
+verification, code generation, GPU execution, and expected outputs through the CLI.
+Run them locally or delegate execution to RunPod with `scripts/e2e-tests.sh`.
 
 ## Tests
 

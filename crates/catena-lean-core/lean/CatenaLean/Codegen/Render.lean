@@ -126,9 +126,11 @@ def renderFunction (l : Function) : String := Id.run do
         out := out ++ s!"const catena_memory memory{i} = arg{i};\n"
   unless l.executionSpace == .device do
     for name in l.allocationDeclarations do out := out ++ s!"catena_memory {name}" ++ "{};\n"
+    -- Some owners are transferred directly to outputs, so their liveness flags
+    -- need no cleanup check. Keep uniform bookkeeping without unused warnings.
     for (v,i) in l.parameters.zipIdx do
-      if v.type == .mem then out := out ++ s!"bool memory{i}_live = true;\n"
-    for name in l.allocationDeclarations do out := out ++ s!"bool {name}_live = false;\n"
+      if v.type == .mem then out := out ++ s!"[[maybe_unused]] bool memory{i}_live = true;\n"
+    for name in l.allocationDeclarations do out := out ++ s!"[[maybe_unused]] bool {name}_live = false;\n"
   return signature ++ indent (out ++ renderBody l.instructions) ++ "}\n\n"
 
 def renderModule (functions : List Function) (target : String) : String := Id.run do

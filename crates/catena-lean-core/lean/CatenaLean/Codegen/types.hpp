@@ -2,7 +2,9 @@
 #define CATENA_HD __host__ __device__
 CATENA_HD inline void catena_assert(bool ok) {
     if (!ok) {
-#if defined(CATENA_DEVICE)
+#if defined(__CUDA_ARCH__)
+        __trap();
+#elif defined(CATENA_DEVICE)
         __builtin_trap();
 #else
         fprintf(stderr,"Catena native precondition failed\n");

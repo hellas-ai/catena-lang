@@ -1,0 +1,133 @@
+# Remote GPU development
+
+Generate code locally and run it on a RunPod GPU. The image contains the normal
+`catena` CLI and CUDA compilation tools. Only explicitly selected modules and
+inputs are uploaded; no repository source is synchronized to the pod.
+
+## Setup
+
+Install Bash, Git, curl, jq, rsync, OpenSSH and flock locally (Linux).
+Add your SSH public key to your RunPod account, then configure the matching key:
+
+```sh
+cp runpod/.env.runpod.example runpod/.env
+# Edit runpod/.env: RUNPOD_API_KEY and RUNPOD_SSH_KEY.
+```
+
+The [pod specification](pod.catena-dev.example.json) selects the public development
+image and candidate GPUs. Registry credentials are not required. Review the GPU
+and disk configuration before `up`, which creates a billable pod. To use a custom
+specification, pass its path to `up` on first creation.
+
+## Build and select an image
+
+In GitHub Actions, open **RunPod Image → Run workflow** and select the branch to
+build. The workflow must be present on the default branch to appear in the manual
+workflow menu, and the selected branch must contain the Dockerfile and workflow.
+See [GitHub's manual workflow instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+
+The action publishes to `ghcr.io/hellas-ai/catena-lang/runpod-dev` with:
+
+- `branch-<branch>`: the latest build of that branch; `/` becomes `-`.
+- `sha-<full-commit-sha>`: the build tagged with its source commit.
+- `latest`: updated only by builds of the repository's default branch.
+
+Copy the image reference from the action's summary. It also provides a command
+using the image digest, which selects an exact build even if a tag is republished.
+For example, after building branch `feature/my-runtime`:
+
+```sh
+./scripts/runpod.sh up --image ghcr.io/hellas-ai/catena-lang/runpod-dev:branch-feature-my-runtime
+```
+
+You can also set `RUNPOD_IMAGE` in `runpod/.env`; `--image` takes precedence.
+With neither set, a new pod uses the image in the pod specification (`latest` by
+default). `up` without an image override resumes the selected pod with its existing
+image. Requesting a different image for that pod fails: download needed results,
+run `delete --yes`, then create a pod with the new image. Rebuilding a tag does not
+update an existing pod.
+
+Runtime changes require committing/pushing the branch and triggering the action.
+Program changes only require local generation and upload. Generate with the same
+commit as the selected image when changing codegen or ABI conventions.
+
+## Workflow
+
+Generate the module locally using the full CLI. For development, export the
+example and skip certificate verification during code generation:
+
+```sh
+cargo build -p catena-cli
+mkdir -p build
+target/debug/catena lean export Certificate \
+  --project crates/catena-runtime/examples/naive-matmul \
+  --program CatenaLean.RuntimeExamples.NaiveMatmul.program \
+  --certificate CatenaLean.RuntimeExamples.NaiveMatmul.certificate \
+  -o build/naive-matmul.ndjson
+target/debug/catena codegen build/naive-matmul.ndjson \
+  --program CatenaLean.RuntimeExamples.NaiveMatmul.program \
+  --allow-unverified --target cuda --output-dir build/naive-matmul
+```
+
+Lean is needed locally for export and building the full CLI. `--allow-unverified`
+skips certificate admission at codegen, even though this example exports one.
+Output paths must be new; choose fresh paths when repeating export and codegen.
+
+After selecting the image, upload the generated module and inputs, then execute:
+
+```sh
+./scripts/runpod.sh push build/naive-matmul/ build/naive-matmul/
+./scripts/runpod.sh push crates/catena-runtime/examples/naive-matmul/perfect.json build/inputs.json
+./scripts/runpod.sh exec -- catena runtime run build/naive-matmul \
+  --inputs build/inputs.json \
+  --output build/result.json
+./scripts/runpod.sh pull build/result.json build/result.json
+./scripts/runpod.sh stop
+```
+
+The pod compiles the uploaded CUDA source with `nvcc` and executes it through
+`catena runtime`. It needs neither a Rust nor a Lean toolchain.
+See [runtime usage](../crates/catena-runtime/usage.md) for other examples.
+
+`up` reuses this checkout's pod, resumes it if stopped, discovers the SSH endpoint,
+and waits for SSH readiness. A timeout preserves the pod selection so you can
+inspect or stop it. `exec` and `shell` require a running pod; they never create one.
+Use `exec -- bash -lc 'command1 && command2'` when you need shell operators.
+`status` shows the selected pod; `shell` opens an interactive session.
+
+`push` accepts a generated module directory (only `meta.json` and the referenced
+`source.cu` or `source.hip` are sent) or a single JSON file containing an input
+array. Extra files inside module directories are never uploaded. Symlinks,
+including symlinked parent directories, are rejected. Remote paths are relative
+to the workspace. The examples store modules, inputs, and results under `build/`.
+`pull` downloads the explicitly selected result path.
+
+## Pod state
+
+Each checkout/worktree has its own pod selection and unique `/workspace/catena-*`
+directory. Local state lives in Git's private directory. `exec` and `shell` run in
+that remote workspace without uploading files. Commands from the same checkout
+are serialized by a lock; exit `shell` before issuing another command there.
+
+`stop` releases the GPU and retains the pod volume; storage remains billable.
+Restarting depends on GPU availability on that machine. `delete --yes` deletes the
+pod and its volume and clears the saved pod ID. Download needed results first.
+See [RunPod's restart documentation](https://docs.runpod.io/pods/troubleshooting/zero-gpus).
+
+## Image contents
+
+The [image workflow](../.github/workflows/docker.yml) builds and publishes the
+[Dockerfile](dev-image/Dockerfile) only when manually triggered. The build stage
+uses Rust and the pinned Lean toolchain to compile the full Catena CLI. The
+execution stage contains that binary, CUDA with a host C++ compiler, SSH and
+rsync. It checks that the binary runs without the build stage's toolchains.
+
+The [Docker build context](dev-image/Dockerfile.dockerignore) allows only build
+inputs from the CI checkout; Git metadata, local configuration, and build outputs
+are excluded. Source code is not copied into the execution image.
+
+Check shell syntax locally:
+
+```sh
+bash -n scripts/runpod.sh runpod/dev-image/entrypoint.sh
+```

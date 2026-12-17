@@ -12,3 +12,6 @@ target/
 # Build output (retain the directory placeholder)
 /build/*
 !/build/.keep
+
+# Local RunPod credentials and configuration
+/runpod/.env

@@ -1,0 +1,27 @@
+# Only build inputs from the CI checkout enter the build context.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!crates/**/
+!crates/*/Cargo.toml
+!crates/*/src/**/*.rs
+!crates/catena-lean-core/build.rs
+!crates/catena-lean-core/build_support/*.rs
+!crates/catena-lean-core/native/*.c
+!crates/catena-lean-core/native/*.h
+!crates/catena-lean-core/lean/lakefile.toml
+!crates/catena-lean-core/lean/lean-toolchain
+!crates/catena-lean-core/lean/trusted-environment.json
+!crates/catena-lean-core/lean/CatenaLean.lean
+!crates/catena-lean-core/lean/CatenaLean/**/*.lean
+!crates/catena-lean-core/lean/CatenaLean/Codegen/*.hpp
+!runpod/
+!runpod/dev-image/
+!runpod/dev-image/entrypoint.sh
+**/.git
+**/.lake
+**/target
+**/.env*
+**/*.pem
+**/*.key

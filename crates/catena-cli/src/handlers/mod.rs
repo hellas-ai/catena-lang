@@ -6,3 +6,5 @@ pub mod runtime;
 pub mod verify;
 
 pub mod session;
+
+pub mod dispute;

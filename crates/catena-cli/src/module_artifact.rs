@@ -26,7 +26,7 @@ pub fn write(path: &Path, module: &GeneratedModule) -> Result<()> {
     Ok(())
 }
 
-fn publish_directory(staged: &Path, path: &Path) -> Result<()> {
+pub(crate) fn publish_directory(staged: &Path, path: &Path) -> Result<()> {
     match rustix::fs::renameat_with(
         rustix::fs::CWD,
         staged,

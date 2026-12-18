@@ -5,5 +5,5 @@
 - [Semantics and proofs](semantics.md): execution, logic, soundness, and determinism.
 - [Native runtime](runtime.md): ABI, allocation and ownership, and Lean interfaces.
 - [Building programs](programs.md): ABI argument mappings, explicit checks, and certificates.
-- [CLI](cli.md): command design and SmolLM2 workflow.
+- [CLI](cli.md): command design, SmolLM2 workflow, and dispute integration.
 - [References](references.md): reading guide and bibliography.

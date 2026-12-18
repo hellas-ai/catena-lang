@@ -78,12 +78,16 @@ name = "catena-cli"
 version = "0.1.0"
 dependencies = [
  "catena-core",
+ "catena-dispute",
  "catena-lean-core",
  "catena-runtime",
  "clap",
+ "ed25519-dalek",
+ "getrandom 0.2.17",
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 

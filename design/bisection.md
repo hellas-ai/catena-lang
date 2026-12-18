@@ -62,6 +62,8 @@ The crate separates responsibilities into these modules:
 | `arbiter` | Validate public moves and ask Lean to judge the final step |
 
 Networking, storage, signing keys, and payments belong to the application.
+The [CLI integration](cli.md#dispute-commands) defines file exchange, move
+authentication, and transcript replay.
 
 ## API shape
 

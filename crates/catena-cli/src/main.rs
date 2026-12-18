@@ -4,6 +4,7 @@ mod files;
 mod handlers;
 mod lean;
 mod module_artifact;
+mod native_values;
 
 use clap::Parser;
 

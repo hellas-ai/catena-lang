@@ -6,6 +6,7 @@ use crate::{
 
 pub fn run(command: Command) -> catena_core::Result<()> {
     match command {
+        Command::Dispute { command } => handlers::dispute::run(command),
         Command::Lean {
             command: LeanCommand::Export(args),
         } => handlers::export::run(args),

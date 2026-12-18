@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[command(
     name = "catena",
     version,
-    about = "Export, verify, generate code, and run Catena programs"
+    about = "Export, verify, execute, and dispute Catena programs"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -14,6 +14,11 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Sign claims and exchange dispute moves through files
+    Dispute {
+        #[command(subcommand)]
+        command: crate::handlers::dispute::Command,
+    },
     /// Operations requiring an installed Lean toolchain
     Lean {
         #[command(subcommand)]

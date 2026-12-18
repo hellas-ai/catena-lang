@@ -1,21 +1,9 @@
 //! Native compilation/execution; the runtime owns adapter and ABI handling.
+use crate::native_values::Input;
 use crate::{cli::RuntimeRunArgs, files, module_artifact};
 use catena_core::Result;
 use catena_runtime::{Options, Runtime, Value};
-use serde::Deserialize;
 
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-enum Input {
-    Bool { value: bool },
-    U8 { value: u8 },
-    Bf16 { bits: u16 },
-    U16 { value: u16 },
-    U32 { value: u32 },
-    U64 { value: u64 },
-    F32 { bits: u32 },
-    Mem { bytes: Vec<u8> },
-}
 fn output(value: &Value) -> serde_json::Value {
     use serde_json::json;
     match value {

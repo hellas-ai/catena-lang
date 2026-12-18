@@ -43,21 +43,46 @@ impl SharedObject {
     }
 }
 
-pub(super) fn compile(cpp_path: &Path, dialect: GpuDialect) -> Result<SharedObject, ArtifactError> {
+/// The device a native module is compiled for. A HIP code object runs only on
+/// the GPU architecture it was built for, so HIP names it. CUDA's flags come
+/// from the generated source and embed PTX that newer devices JIT-compile.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum NativeTarget<'a> {
+    /// A processor name such as `gfx1151`, without target features.
+    Hip {
+        arch: &'a str,
+    },
+    Cuda,
+}
+
+impl NativeTarget<'_> {
+    fn dialect(self) -> GpuDialect {
+        match self {
+            Self::Hip { .. } => GpuDialect::Hip,
+            Self::Cuda => GpuDialect::Cuda,
+        }
+    }
+}
+
+pub(super) fn compile(
+    cpp_path: &Path,
+    target: NativeTarget<'_>,
+) -> Result<SharedObject, ArtifactError> {
     compile_with(
         cpp_path,
-        dialect,
-        Command::new(gpu_compiler(dialect)),
+        target,
+        Command::new(gpu_compiler(target.dialect())),
         native_cache_root(),
     )
 }
 
 fn compile_with(
     cpp_path: &Path,
-    dialect: GpuDialect,
+    target: NativeTarget<'_>,
     command: Command,
     cache_root: Option<PathBuf>,
 ) -> Result<SharedObject, ArtifactError> {
+    let dialect = target.dialect();
     let build_dir = tempfile::Builder::new()
         .prefix("catena-module-")
         .tempdir()?;
@@ -69,11 +94,11 @@ fn compile_with(
     let so_path = build_dir.path().join("module.so");
     std::fs::copy(cpp_path, &module_path)?;
 
-    let build = || compile_uncached(&module_path, &so_path, dialect, command);
+    let build = || compile_uncached(&module_path, &so_path, target, command);
     if let Some(root) = cache_root {
         // Hash the private source copy that will actually be compiled.
         let source = fs::read(&module_path)?;
-        let key = native_key(&source, dialect, NATIVE_CACHE_VERSION);
+        let key = native_key(&source, target, NATIVE_CACHE_VERSION);
         compile_cached(&root, &key, &so_path, build)?;
     } else {
         build()?;
@@ -88,14 +113,17 @@ fn compile_with(
 fn compile_uncached(
     module_path: &Path,
     so_path: &Path,
-    dialect: GpuDialect,
+    target: NativeTarget<'_>,
     mut command: Command,
 ) -> Result<(), ArtifactError> {
     let compiler_display = command.get_program().to_string_lossy().into_owned();
     command.arg("-shared").arg("-O2");
-    match dialect {
-        GpuDialect::Hip => {
+    match target {
+        NativeTarget::Hip { arch } => {
             command
+                // Name the target: otherwise hipcc runs rocm_agent_enumerator,
+                // which needs python and a visible GPU, and falls back to gfx906.
+                .arg(format!("--offload-arch={arch}"))
                 .arg("-fPIC")
                 .arg("--std=c++17")
                 // Keep multiply/add as separately rounded operations. This prevents a
@@ -105,7 +133,7 @@ fn compile_uncached(
                 // depends on avoiding reassociation and other fast-math transforms.
                 .arg("-fno-fast-math");
         }
-        GpuDialect::Cuda => {
+        NativeTarget::Cuda => {
             command
                 .arg("-Xcompiler")
                 .arg("-fPIC")
@@ -146,18 +174,24 @@ fn compile_uncached(
     Ok(())
 }
 
-// Bump when compiler flags or native-build behavior change. Toolchain and GPU
-// changes require clearing this development cache manually.
-const NATIVE_CACHE_VERSION: &[u8] = b"catena-native-v2";
+// Bump when compiler flags or native-build behavior change. The HIP target is
+// part of the key; toolchain changes require clearing this cache manually.
+// v3: HIP modules name their target; v2 entries were built for whatever
+// hipcc detected.
+const NATIVE_CACHE_VERSION: &[u8] = b"catena-native-v3";
 
-fn native_key(source: &[u8], dialect: GpuDialect, version: &[u8]) -> String {
+fn native_key(source: &[u8], target: NativeTarget<'_>, version: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update((version.len() as u64).to_le_bytes());
     hash.update(version);
-    hash.update([match dialect {
-        GpuDialect::Hip => 0,
-        GpuDialect::Cuda => 1,
-    }]);
+    match target {
+        NativeTarget::Hip { arch } => {
+            hash.update([0]);
+            hash.update((arch.len() as u64).to_le_bytes());
+            hash.update(arch);
+        }
+        NativeTarget::Cuda => hash.update([1]),
+    }
     hash.update(source);
     format!("{:x}", hash.finalize())
 }
@@ -249,6 +283,7 @@ mod tests {
                 &compiler,
                 r#"#!/bin/sh
 echo compile >> "$0.calls"
+echo "$@" >> "$0.args"
 if [ -f "$0.fail" ]; then
     echo 'deliberate failure' >&2
     exit 1
@@ -282,12 +317,25 @@ cat "$source" > "$output"
         }
 
         fn compile(&self) -> Result<SharedObject, ArtifactError> {
+            self.compile_for(GFX1151)
+        }
+
+        fn compile_for(&self, target: NativeTarget<'_>) -> Result<SharedObject, ArtifactError> {
             compile_with(
                 &self.source,
-                GpuDialect::Hip,
+                target,
                 self.command(),
                 Some(self.cache.clone()),
             )
+        }
+
+        fn last_args(&self) -> String {
+            fs::read_to_string(self.compiler.with_extension("args"))
+                .unwrap()
+                .lines()
+                .last()
+                .unwrap()
+                .to_owned()
         }
 
         fn calls(&self) -> usize {
@@ -296,6 +344,39 @@ cat "$source" > "$output"
                 .lines()
                 .count()
         }
+    }
+
+    const GFX1151: NativeTarget<'static> = NativeTarget::Hip { arch: "gfx1151" };
+    const GFX1100: NativeTarget<'static> = NativeTarget::Hip { arch: "gfx1100" };
+
+    #[test]
+    fn hip_compiles_for_the_named_arch() {
+        // Without a target, hipcc asks rocm_agent_enumerator, which needs
+        // python and a visible GPU, and otherwise falls back to gfx906.
+        let fixture = Fixture::new();
+        fixture.compile_for(GFX1151).unwrap();
+        let args = fixture.last_args();
+        assert!(
+            args.split(' ').any(|arg| arg == "--offload-arch=gfx1151"),
+            "{args}"
+        );
+        fixture.compile_for(NativeTarget::Cuda).unwrap();
+        assert!(!fixture.last_args().contains("--offload-arch"));
+    }
+
+    #[test]
+    fn native_cache_separates_arches() {
+        assert_ne!(
+            native_key(b"source", GFX1151, NATIVE_CACHE_VERSION),
+            native_key(b"source", GFX1100, NATIVE_CACHE_VERSION)
+        );
+        // A module built for one GPU must not be served to another.
+        let fixture = Fixture::new();
+        fixture.compile_for(GFX1151).unwrap();
+        fixture.compile_for(GFX1100).unwrap();
+        assert_eq!(fixture.calls(), 2);
+        fixture.compile_for(GFX1151).unwrap();
+        assert_eq!(fixture.calls(), 2);
     }
 
     #[test]
@@ -316,17 +397,11 @@ cat "$source" > "$output"
         let changed = fixture.compile().unwrap();
         assert_eq!(fixture.calls(), 2);
         assert_eq!(fs::read(changed.path()).unwrap(), b"changed source");
-        compile_with(
-            &fixture.source,
-            GpuDialect::Cuda,
-            fixture.command(),
-            Some(fixture.cache.clone()),
-        )
-        .unwrap();
+        fixture.compile_for(NativeTarget::Cuda).unwrap();
         assert_eq!(fixture.calls(), 3);
         assert_ne!(
-            native_key(b"source", GpuDialect::Hip, NATIVE_CACHE_VERSION),
-            native_key(b"source", GpuDialect::Hip, b"next-version")
+            native_key(b"source", GFX1151, NATIVE_CACHE_VERSION),
+            native_key(b"source", GFX1151, b"next-version")
         );
     }
 
@@ -372,7 +447,7 @@ cat "$source" > "$output"
         fixture.compile().unwrap();
         assert_eq!(fixture.calls(), 4);
         for _ in 0..2 {
-            compile_with(&fixture.source, GpuDialect::Hip, fixture.command(), None).unwrap();
+            compile_with(&fixture.source, GFX1151, fixture.command(), None).unwrap();
         }
         assert_eq!(fixture.calls(), 6);
     }

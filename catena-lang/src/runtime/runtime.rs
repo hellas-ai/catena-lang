@@ -11,7 +11,7 @@ use libloading::Library;
 use libloading::os::unix::{Library as UnixLibrary, RTLD_LAZY, RTLD_LOCAL};
 use serde::{Deserialize, Serialize};
 
-use super::artifact::{ArtifactError, SharedObject};
+use super::artifact::{ArtifactError, NativeTarget, SharedObject};
 use super::executor::{AbiValue, Executor, ExecutorError};
 use super::mem::{MemError, MemOwn};
 use super::{
@@ -170,7 +170,15 @@ impl Runtime {
             path: cpp_path.clone(),
             source,
         })?;
-        let shared_object = super::artifact::compile(&cpp_path, dialect)?;
+        let arch;
+        let target = match dialect {
+            GpuDialect::Hip => {
+                arch = self.gpu.hip_arch()?;
+                NativeTarget::Hip { arch: &arch }
+            }
+            GpuDialect::Cuda => NativeTarget::Cuda,
+        };
+        let shared_object = super::artifact::compile(&cpp_path, target)?;
 
         let library = load_generated_library(shared_object.path())?;
         let executor = Executor::new(library, &signature_table).map_err(|error| match error {

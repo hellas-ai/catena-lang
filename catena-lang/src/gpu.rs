@@ -1,6 +1,6 @@
 use std::{
     env,
-    ffi::{CString, c_int, c_uint, c_void},
+    ffi::{CStr, CString, c_int, c_uint, c_void},
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
@@ -227,6 +227,41 @@ impl GpuApi {
         let function: Symbol<'_, unsafe extern "C" fn(*mut c_void) -> c_int> =
             unsafe { self.load_symbol(symbol)? };
         self.check("close IPC memory handle", unsafe { function(data) })
+    }
+
+    /// The processor name of this thread's current HIP device, such as
+    /// `gfx1151`, without target features like `:xnack-`.
+    pub(crate) fn hip_arch(&self) -> Result<String, MemError> {
+        // hipDeviceProp_tR0600 is ABI-frozen: 1472 bytes, `gcnArchName` at 1160.
+        #[repr(C, align(8))]
+        struct Properties {
+            _head: [u8; 1160],
+            arch: [u8; 256],
+            _tail: [u8; 56],
+        }
+        debug_assert_eq!(self.dialect, GpuDialect::Hip);
+        let get_device: Symbol<'_, unsafe extern "C" fn(*mut c_int) -> c_int> =
+            unsafe { self.load_symbol("hipGetDevice")? };
+        let mut device = 0;
+        self.check("get the current device", unsafe { get_device(&mut device) })?;
+        let get_properties: Symbol<'_, unsafe extern "C" fn(*mut Properties, c_int) -> c_int> =
+            unsafe { self.load_symbol("hipGetDevicePropertiesR0600")? };
+        let mut properties = Properties {
+            _head: [0; 1160],
+            arch: [0; 256],
+            _tail: [0; 56],
+        };
+        self.check("get device properties", unsafe {
+            get_properties(&mut properties, device)
+        })?;
+        // `gfx90a:sramecc+:xnack-` names the processor, then its features.
+        let name = CStr::from_bytes_until_nul(&properties.arch)
+            .ok()
+            .and_then(|name| name.to_str().ok())
+            .and_then(|name| name.split(':').next())
+            .filter(|arch| !arch.is_empty())
+            .ok_or(MemError::UnknownDeviceArchitecture)?;
+        Ok(name.to_owned())
     }
 
     pub(crate) fn synchronize(&self) -> Result<(), MemError> {

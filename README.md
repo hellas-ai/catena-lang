@@ -79,7 +79,9 @@ runs. Entries live in `$CATENA_GPU_CACHE_DIR/native`, or
 both native and Hex module caching. `CATENA_HEX_CACHE=0` disables only Hex caching.
 Set `CATENA_COMPILE_TIMINGS=1` to report cache hits, misses, and I/O failures.
 
-Native cache keys cover generated source, GPU dialect, and a build-version tag.
-After changing your compiler/toolkit, compilation environment, or GPU, delete
-the `native` directory above to rebuild. This development cache does not track
-toolchain files, headers, or GPU architecture changes automatically.
+HIP modules are compiled for the current device's architecture
+(`--offload-arch`, from the HIP runtime), so `hipcc` never needs to detect a GPU.
+Native cache keys cover generated source, GPU dialect, the HIP architecture, and
+a build-version tag. After changing your compiler/toolkit or compilation
+environment, delete the `native` directory above to rebuild. This development
+cache does not track toolchain files or headers automatically.

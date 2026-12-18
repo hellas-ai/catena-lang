@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 use std::{
-    fs,
+    error::Error as _,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -11,7 +11,7 @@ use libloading::Library;
 use libloading::os::unix::{Library as UnixLibrary, RTLD_LAZY, RTLD_LOCAL};
 use serde::{Deserialize, Serialize};
 
-use super::artifact::{ArtifactError, NativeTarget, SharedObject};
+use super::artifact::{ArtifactError, NativeConfig, SharedObject};
 use super::executor::{AbiValue, Executor, ExecutorError};
 use super::mem::{MemError, MemOwn};
 use super::{
@@ -46,21 +46,9 @@ pub struct Artifact {
 
 #[derive(Debug, Error)]
 pub enum InitError {
-    #[error("failed to write generated GPU source to {path}: {source}")]
-    WriteGeneratedSource {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("failed to create generated GPU build directory {path}: {source}")]
-    CreateBuildDir {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
     #[error(transparent)]
     Artifact(#[from] ArtifactError),
-    #[error("failed to load compiled shared object {path}: {source}")]
+    #[error("failed to load compiled shared object {path}: {}", .source.source().unwrap_or(.source))]
     LoadLibrary {
         path: PathBuf,
         #[source]
@@ -128,6 +116,15 @@ impl Runtime {
 
     /// Compile a rendered runtime module and load its public entry points.
     pub fn load(&mut self, module: RuntimeModule) -> Result<Artifact, InitError> {
+        self.load_with_native(module, &NativeConfig::from_env())
+    }
+
+    /// Use the caller's native module policy without changing the process environment.
+    pub fn load_with_native(
+        &mut self,
+        mut module: RuntimeModule,
+        native: &NativeConfig,
+    ) -> Result<Artifact, InitError> {
         let dialect = self.gpu.dialect();
         if module.dialect != dialect {
             return Err(InitError::IncompatibleModuleDialect {
@@ -135,51 +132,12 @@ impl Runtime {
                 module: module.dialect,
             });
         }
-        self.load_generated(&module.source, generated_signatures(module.functions))
-    }
-
-    /// Compatibility wrapper for callers that have separate source and ABI metadata.
-    #[deprecated(note = "construct a RuntimeModule and call Runtime::load")]
-    pub fn load_generated_source(
-        &mut self,
-        source: &str,
-        functions: impl IntoIterator<Item = GeneratedFunction>,
-    ) -> Result<Artifact, InitError> {
-        self.load(RuntimeModule::new(self.gpu.dialect(), source, functions))
-    }
-
-    fn load_generated(
-        &mut self,
-        source: &str,
-        signature_table: SignatureTable,
-    ) -> Result<Artifact, InitError> {
-        let dialect = self.gpu.dialect();
+        let signature_table = generated_signatures(std::mem::take(&mut module.functions));
         if let Some((name, index)) = ref_output(&signature_table) {
             return Err(InitError::UnsupportedRefOutput { name, index });
         }
 
-        let report_dir = tempfile::Builder::new()
-            .prefix("catena-report-")
-            .tempdir()
-            .map_err(|source| InitError::CreateBuildDir {
-                path: std::env::temp_dir(),
-                source,
-            })?;
-        let cpp_path = report_dir.path().join("module.cpp");
-        fs::write(&cpp_path, source).map_err(|source| InitError::WriteGeneratedSource {
-            path: cpp_path.clone(),
-            source,
-        })?;
-        let arch;
-        let target = match dialect {
-            GpuDialect::Hip => {
-                arch = self.gpu.hip_arch()?;
-                NativeTarget::Hip { arch: &arch }
-            }
-            GpuDialect::Cuda => NativeTarget::Cuda,
-        };
-        let shared_object = super::artifact::compile(&cpp_path, target)?;
-
+        let shared_object = module.shared_object(&self.gpu.arch()?, native)?;
         let library = load_generated_library(shared_object.path())?;
         let executor = Executor::new(library, &signature_table).map_err(|error| match error {
             ExecutorError::LoadSymbol { symbol, source } => {
@@ -192,6 +150,16 @@ impl Runtime {
             executor,
             signatures: signature_table,
         })
+    }
+
+    /// Compatibility wrapper for callers that have separate source and ABI metadata.
+    #[deprecated(note = "construct a RuntimeModule and call Runtime::load")]
+    pub fn load_generated_source(
+        &mut self,
+        source: &str,
+        functions: impl IntoIterator<Item = GeneratedFunction>,
+    ) -> Result<Artifact, InitError> {
+        self.load(RuntimeModule::new(self.gpu.dialect(), source, functions))
     }
 
     /// Copy `u64` values into device memory for this context.
@@ -367,4 +335,14 @@ fn load_generated_library(path: &Path) -> Result<Library, InitError> {
         source,
     })?;
     Ok(library.into())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn load_error_includes_loader_detail() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing.so");
+    let error = load_generated_library(&path).unwrap_err();
+    let detail = error.source().unwrap().source().unwrap().to_string();
+    assert!(error.to_string().contains(&detail), "{error}");
 }

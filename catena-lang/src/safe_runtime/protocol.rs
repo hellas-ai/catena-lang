@@ -3,7 +3,7 @@ use std::io::{self, Read, Write};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
-use crate::runtime::{ExecError, GpuDialect, RuntimeModule};
+use crate::runtime::{ExecError, GpuDialect, NativeConfig, RuntimeModule};
 
 const MAX_FRAME_LEN: usize = 64 * 1024 * 1024;
 
@@ -13,6 +13,7 @@ pub(super) enum Request {
         dialect: GpuDialect,
     },
     LoadModule {
+        native: NativeConfig,
         module: RuntimeModule,
     },
     Execute {
@@ -182,11 +183,12 @@ mod tests {
             &mut bytes,
             &Request::LoadModule {
                 module: expected.clone(),
+                native: NativeConfig::from_env(),
             },
         )
         .unwrap();
 
-        let Some(Request::LoadModule { module }) = read_frame(&mut bytes.as_slice()).unwrap()
+        let Some(Request::LoadModule { module, .. }) = read_frame(&mut bytes.as_slice()).unwrap()
         else {
             panic!("decoded the wrong request kind");
         };

@@ -229,9 +229,8 @@ impl GpuApi {
         self.check("close IPC memory handle", unsafe { function(data) })
     }
 
-    /// The processor name of this thread's current HIP device, such as
-    /// `gfx1151`, without target features like `:xnack-`.
-    pub(crate) fn hip_arch(&self) -> Result<String, MemError> {
+    /// Architecture of this thread's current device, without HIP target features.
+    pub(crate) fn arch(&self) -> Result<String, MemError> {
         // hipDeviceProp_tR0600 is ABI-frozen: 1472 bytes, `gcnArchName` at 1160.
         #[repr(C, align(8))]
         struct Properties {
@@ -239,11 +238,23 @@ impl GpuApi {
             arch: [u8; 256],
             _tail: [u8; 56],
         }
-        debug_assert_eq!(self.dialect, GpuDialect::Hip);
         let get_device: Symbol<'_, unsafe extern "C" fn(*mut c_int) -> c_int> =
-            unsafe { self.load_symbol("hipGetDevice")? };
+            unsafe { self.load_symbol(self.symbol("hipGetDevice", "cudaGetDevice"))? };
         let mut device = 0;
         self.check("get the current device", unsafe { get_device(&mut device) })?;
+        if self.dialect == GpuDialect::Cuda {
+            let attribute: Symbol<'_, unsafe extern "C" fn(*mut c_int, c_int, c_int) -> c_int> =
+                unsafe { self.load_symbol("cudaDeviceGetAttribute")? };
+            // cudaDevAttrComputeCapabilityMajor and cudaDevAttrComputeCapabilityMinor.
+            let (mut major, mut minor) = (0, 0);
+            self.check("get compute capability major", unsafe {
+                attribute(&mut major, 75, device)
+            })?;
+            self.check("get compute capability minor", unsafe {
+                attribute(&mut minor, 76, device)
+            })?;
+            return Ok(format!("sm_{major}{minor}"));
+        }
         let get_properties: Symbol<'_, unsafe extern "C" fn(*mut Properties, c_int) -> c_int> =
             unsafe { self.load_symbol("hipGetDevicePropertiesR0600")? };
         let mut properties = Properties {

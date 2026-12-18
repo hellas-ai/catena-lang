@@ -82,7 +82,7 @@ mod signature;
 //#[cfg(test)]
 //mod tests;
 
-pub use artifact::ArtifactError;
+pub use artifact::{ArtifactError, NativeConfig};
 pub use dialect::GpuDialect;
 pub use mem::MemError;
 pub use mem::MemOwn;

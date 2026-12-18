@@ -10,11 +10,15 @@ use std::{
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::GpuDialect;
+use super::{GpuDialect, RuntimeModule};
 
 #[derive(Debug, Error)]
 pub enum ArtifactError {
-    #[error("failed to create temporary build directory or copy generated source: {0}")]
+    #[error("native module {key} for {arch} was not precompiled")]
+    NotPrecompiled { key: String, arch: String },
+    #[error("invalid {dialect:?} native target {arch}")]
+    InvalidTarget { dialect: GpuDialect, arch: String },
+    #[error("native module I/O failed: {0}")]
     TempDir(#[from] std::io::Error),
     #[error("GPU compiler `{compiler}` is unavailable: {source}")]
     CompilerUnavailable {
@@ -30,10 +34,61 @@ pub enum ArtifactError {
     },
 }
 
-/// A shared object file created by compiling generated Catena GPU C++.
+/// Trusted, read-only native module directories in lookup order. A provider
+/// with compilation disabled never reads the writable development cache.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct NativeConfig {
+    pub stores: Vec<PathBuf>,
+    pub compile: bool,
+}
+
+fn compile_enabled() -> bool {
+    std::env::var_os("CATENA_NATIVE_COMPILE").is_none_or(|v| v != "0")
+}
+
+impl NativeConfig {
+    pub fn from_env() -> Self {
+        Self {
+            stores: std::env::var_os("CATENA_NATIVE_STORE")
+                .map(|paths| {
+                    std::env::split_paths(&paths)
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            compile: compile_enabled(),
+        }
+    }
+
+    fn lookup(&self, key: &str, arch: &str) -> Result<Option<PathBuf>, ArtifactError> {
+        for dir in &self.stores {
+            let path = dir.join(format!("{key}.so"));
+            match fs::metadata(&path) {
+                Ok(metadata) if metadata.is_file() => return Ok(Some(path)),
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{} is not a file", path.display()),
+                    )
+                    .into());
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if !self.compile || !compile_enabled() {
+            return Err(ArtifactError::NotPrecompiled {
+                key: key.into(),
+                arch: arch.into(),
+            });
+        }
+        Ok(None)
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct SharedObject {
-    _build_dir: tempfile::TempDir,
+    _build_dir: Option<tempfile::TempDir>,
     path: PathBuf,
 }
 
@@ -43,70 +98,119 @@ impl SharedObject {
     }
 }
 
-/// The device a native module is compiled for. A HIP code object runs only on
-/// the GPU architecture it was built for, so HIP names it. CUDA's flags come
-/// from the generated source and embed PTX that newer devices JIT-compile.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum NativeTarget<'a> {
-    /// A processor name such as `gfx1151`, without target features.
-    Hip {
-        arch: &'a str,
-    },
-    Cuda,
+struct NativeTarget<'a> {
+    dialect: GpuDialect,
+    arch: &'a str,
 }
 
-impl NativeTarget<'_> {
-    fn dialect(self) -> GpuDialect {
-        match self {
-            Self::Hip { .. } => GpuDialect::Hip,
-            Self::Cuda => GpuDialect::Cuda,
+impl RuntimeModule {
+    fn keyed_target<'a>(&self, arch: &'a str) -> Result<(NativeTarget<'a>, String), ArtifactError> {
+        let valid = match self.dialect {
+            GpuDialect::Hip => arch
+                .strip_prefix("gfx")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_hexdigit())),
+            GpuDialect::Cuda => arch
+                .strip_prefix("sm_")
+                .and_then(|n| n.parse::<u32>().ok())
+                .is_some_and(|sm| {
+                    (!self.source.contains("// CATENA_CUDA_ARCH=sm_120a") || sm == 120)
+                        && (!self.source.contains("// CATENA_CUDA_MIN_SM=89") || sm >= 89)
+                }),
+        };
+        if !valid {
+            return Err(ArtifactError::InvalidTarget {
+                dialect: self.dialect,
+                arch: arch.into(),
+            });
         }
+        let target = NativeTarget {
+            dialect: self.dialect,
+            arch,
+        };
+        Ok((
+            target,
+            native_key(self.source.as_bytes(), target, NATIVE_CACHE_VERSION),
+        ))
+    }
+
+    /// The key used by the runtime on a device with this architecture.
+    pub fn native_key(&self, arch: &str) -> Result<String, ArtifactError> {
+        Ok(self.keyed_target(arch)?.1)
+    }
+
+    /// Build the rendered module for an explicit target without opening a GPU.
+    /// Always use the selected toolchain, independent of the development cache.
+    pub fn precompile(&self, arch: &str, store: &Path) -> Result<PathBuf, ArtifactError> {
+        let (target, key) = self.keyed_target(arch)?;
+        if !compile_enabled() {
+            return Err(ArtifactError::NotPrecompiled {
+                key,
+                arch: arch.into(),
+            });
+        }
+        fs::create_dir_all(store)?;
+        let path = store.join(format!("{key}.so"));
+        let object = build(
+            &self.source,
+            target,
+            Command::new(gpu_compiler(self.dialect)),
+            None,
+        )?;
+        let tmp = tempfile::NamedTempFile::new_in(store)?;
+        fs::copy(object.path(), tmp.path())?;
+        tmp.persist(&path).map_err(io::Error::other)?;
+        Ok(path)
+    }
+
+    pub(super) fn shared_object(
+        &self,
+        arch: &str,
+        native: &NativeConfig,
+    ) -> Result<SharedObject, ArtifactError> {
+        let (target, key) = self.keyed_target(arch)?;
+        if let Some(path) = native.lookup(&key, arch)? {
+            diagnostic(&key, "store hit");
+            return Ok(SharedObject {
+                _build_dir: None,
+                path,
+            });
+        }
+        build(
+            &self.source,
+            target,
+            Command::new(gpu_compiler(self.dialect)),
+            native_cache_root().map(|root| (root, key)),
+        )
     }
 }
 
-pub(super) fn compile(
-    cpp_path: &Path,
-    target: NativeTarget<'_>,
-) -> Result<SharedObject, ArtifactError> {
-    compile_with(
-        cpp_path,
-        target,
-        Command::new(gpu_compiler(target.dialect())),
-        native_cache_root(),
-    )
-}
-
-fn compile_with(
-    cpp_path: &Path,
+fn build(
+    source: &str,
     target: NativeTarget<'_>,
     command: Command,
-    cache_root: Option<PathBuf>,
+    cache: Option<(PathBuf, String)>,
 ) -> Result<SharedObject, ArtifactError> {
-    let dialect = target.dialect();
-    let build_dir = tempfile::Builder::new()
+    let dir = tempfile::Builder::new()
         .prefix("catena-module-")
         .tempdir()?;
-    let module_filename = match dialect {
+    let module_path = dir.path().join(match target.dialect {
         GpuDialect::Hip => "module.cpp",
         GpuDialect::Cuda => "module.cu",
+    });
+    let path = dir.path().join("module.so");
+    let compile = || {
+        fs::write(&module_path, source)?;
+        compile_uncached(&module_path, &path, target, command)
     };
-    let module_path = build_dir.path().join(module_filename);
-    let so_path = build_dir.path().join("module.so");
-    std::fs::copy(cpp_path, &module_path)?;
-
-    let build = || compile_uncached(&module_path, &so_path, target, command);
-    if let Some(root) = cache_root {
-        // Hash the private source copy that will actually be compiled.
-        let source = fs::read(&module_path)?;
-        let key = native_key(&source, target, NATIVE_CACHE_VERSION);
-        compile_cached(&root, &key, &so_path, build)?;
+    if let Some((root, key)) = cache {
+        compile_cached(&root, &key, &path, compile)?;
     } else {
-        build()?;
+        compile()?;
     }
-
     Ok(SharedObject {
-        _build_dir: build_dir,
-        path: so_path,
+        _build_dir: Some(dir),
+        path,
     })
 }
 
@@ -118,8 +222,9 @@ fn compile_uncached(
 ) -> Result<(), ArtifactError> {
     let compiler_display = command.get_program().to_string_lossy().into_owned();
     command.arg("-shared").arg("-O2");
-    match target {
-        NativeTarget::Hip { arch } => {
+    match target.dialect {
+        GpuDialect::Hip => {
+            let arch = target.arch;
             command
                 // Name the target: otherwise hipcc runs rocm_agent_enumerator,
                 // which needs python and a visible GPU, and falls back to gfx906.
@@ -133,7 +238,7 @@ fn compile_uncached(
                 // depends on avoiding reassociation and other fast-math transforms.
                 .arg("-fno-fast-math");
         }
-        NativeTarget::Cuda => {
+        GpuDialect::Cuda => {
             command
                 .arg("-Xcompiler")
                 .arg("-fPIC")
@@ -142,11 +247,9 @@ fn compile_uncached(
                 .arg({
                     let source = fs::read_to_string(module_path)?;
                     if source.contains("// CATENA_CUDA_ARCH=sm_120a") {
-                        "-gencode=arch=compute_120a,code=sm_120a"
-                    } else if source.contains("// CATENA_CUDA_MIN_SM=89") {
-                        "-arch=sm_89"
+                        "-gencode=arch=compute_120a,code=sm_120a".to_owned()
                     } else {
-                        "-arch=sm_80"
+                        format!("-arch={}", target.arch)
                     }
                 })
                 // Match the no-FMA intent for generated arithmetic.
@@ -174,24 +277,19 @@ fn compile_uncached(
     Ok(())
 }
 
-// Bump when compiler flags or native-build behavior change. The HIP target is
-// part of the key; toolchain changes require clearing this cache manually.
-// v3: HIP modules name their target; v2 entries were built for whatever
-// hipcc detected.
-const NATIVE_CACHE_VERSION: &[u8] = b"catena-native-v3";
+// v4 also binds CUDA modules to the selected compute capability.
+const NATIVE_CACHE_VERSION: &[u8] = b"catena-native-v4";
 
 fn native_key(source: &[u8], target: NativeTarget<'_>, version: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update((version.len() as u64).to_le_bytes());
     hash.update(version);
-    match target {
-        NativeTarget::Hip { arch } => {
-            hash.update([0]);
-            hash.update((arch.len() as u64).to_le_bytes());
-            hash.update(arch);
-        }
-        NativeTarget::Cuda => hash.update([1]),
-    }
+    hash.update([match target.dialect {
+        GpuDialect::Hip => 0,
+        GpuDialect::Cuda => 1,
+    }]);
+    hash.update((target.arch.len() as u64).to_le_bytes());
+    hash.update(target.arch);
     hash.update(source);
     format!("{:x}", hash.finalize())
 }
@@ -321,11 +419,13 @@ cat "$source" > "$output"
         }
 
         fn compile_for(&self, target: NativeTarget<'_>) -> Result<SharedObject, ArtifactError> {
-            compile_with(
-                &self.source,
+            let source = fs::read_to_string(&self.source)?;
+            let key = native_key(source.as_bytes(), target, NATIVE_CACHE_VERSION);
+            build(
+                &source,
                 target,
                 self.command(),
-                Some(self.cache.clone()),
+                Some((self.cache.clone(), key)),
             )
         }
 
@@ -346,8 +446,18 @@ cat "$source" > "$output"
         }
     }
 
-    const GFX1151: NativeTarget<'static> = NativeTarget::Hip { arch: "gfx1151" };
-    const GFX1100: NativeTarget<'static> = NativeTarget::Hip { arch: "gfx1100" };
+    const SM89: NativeTarget<'static> = NativeTarget {
+        dialect: GpuDialect::Cuda,
+        arch: "sm_89",
+    };
+    const GFX1151: NativeTarget<'static> = NativeTarget {
+        dialect: GpuDialect::Hip,
+        arch: "gfx1151",
+    };
+    const GFX1100: NativeTarget<'static> = NativeTarget {
+        dialect: GpuDialect::Hip,
+        arch: "gfx1100",
+    };
 
     #[test]
     fn hip_compiles_for_the_named_arch() {
@@ -360,7 +470,8 @@ cat "$source" > "$output"
             args.split(' ').any(|arg| arg == "--offload-arch=gfx1151"),
             "{args}"
         );
-        fixture.compile_for(NativeTarget::Cuda).unwrap();
+        fixture.compile_for(SM89).unwrap();
+        assert!(fixture.last_args().contains("-arch=sm_89"));
         assert!(!fixture.last_args().contains("--offload-arch"));
     }
 
@@ -397,7 +508,7 @@ cat "$source" > "$output"
         let changed = fixture.compile().unwrap();
         assert_eq!(fixture.calls(), 2);
         assert_eq!(fs::read(changed.path()).unwrap(), b"changed source");
-        fixture.compile_for(NativeTarget::Cuda).unwrap();
+        fixture.compile_for(SM89).unwrap();
         assert_eq!(fixture.calls(), 3);
         assert_ne!(
             native_key(b"source", GFX1151, NATIVE_CACHE_VERSION),
@@ -447,9 +558,80 @@ cat "$source" > "$output"
         fixture.compile().unwrap();
         assert_eq!(fixture.calls(), 4);
         for _ in 0..2 {
-            compile_with(&fixture.source, GFX1151, fixture.command(), None).unwrap();
+            build("generated source", GFX1151, fixture.command(), None).unwrap();
         }
         assert_eq!(fixture.calls(), 6);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn offline_modules_load_in_place_and_misses_never_compile() {
+        use std::os::unix::fs::PermissionsExt;
+        const CHILD: &str = "CATENA_TEST_NATIVE_DIR";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let dir = PathBuf::from(dir);
+            let native = NativeConfig::from_env();
+            for (dialect, arch) in [(GpuDialect::Hip, "gfx1151"), (GpuDialect::Cuda, "sm_89")] {
+                let module = RuntimeModule::new(dialect, "generated source", []);
+                let key = module.native_key(arch).unwrap();
+                let store = dir.join("store");
+                let path = store.join(format!("{key}.so"));
+                if native.compile {
+                    assert_eq!(module.precompile(arch, &store).unwrap(), path);
+                    let jit = module.shared_object(arch, &native).unwrap();
+                    assert_ne!(jit.path(), path);
+                    assert_eq!(fs::read(jit.path()).unwrap(), fs::read(&path).unwrap());
+                    assert!(dir.join("native").join(format!("{key}.so")).exists());
+                } else {
+                    assert_eq!(module.shared_object(arch, &native).unwrap().path(), path);
+                    let cold = RuntimeModule::new(dialect, "different source", []);
+                    assert!(matches!(
+                        cold.shared_object(arch, &native),
+                        Err(ArtifactError::NotPrecompiled { .. })
+                    ));
+                    fs::remove_file(path).unwrap();
+                    // Even a warm writable cache must not supply provider code.
+                    assert!(matches!(
+                        module.shared_object(arch, &native),
+                        Err(ArtifactError::NotPrecompiled { key: k, arch: a }) if k == key && a == arch
+                    ));
+                }
+            }
+            return;
+        }
+        let fixture = Fixture::new();
+        let dir = fixture.dir.path();
+        for name in ["hipcc", "nvcc"] {
+            let path = dir.join(name);
+            fs::copy(&fixture.compiler, &path).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::env::join_paths(
+            std::iter::once(dir.to_owned())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        for compile in ["1", "0"] {
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", "runtime::artifact::tests::offline_modules_load_in_place_and_misses_never_compile"])
+                .env("PATH", &path)
+                .env("CATENA_GPU_CACHE_DIR", dir)
+                .env("CATENA_GPU_CACHE", "1").env("CATENA_NATIVE_CACHE", "1")
+                .env_remove("CATENA_NATIVE_STORE")
+                .env("CATENA_NATIVE_COMPILE", compile)
+                .env(CHILD, dir);
+            if compile == "0" {
+                child.env(
+                    "CATENA_NATIVE_STORE",
+                    std::env::join_paths([dir.join("empty"), dir.join("store")]).unwrap(),
+                );
+            }
+            assert!(child.status().unwrap().success());
+            for name in ["hipcc", "nvcc"] {
+                let calls = fs::read_to_string(dir.join(format!("{name}.calls"))).unwrap();
+                assert_eq!(calls.lines().count(), 2);
+            }
+        }
     }
 
     #[test]

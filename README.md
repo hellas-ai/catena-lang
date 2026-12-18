@@ -81,7 +81,22 @@ Set `CATENA_COMPILE_TIMINGS=1` to report cache hits, misses, and I/O failures.
 
 HIP modules are compiled for the current device's architecture
 (`--offload-arch`, from the HIP runtime), so `hipcc` never needs to detect a GPU.
-Native cache keys cover generated source, GPU dialect, the HIP architecture, and
+CUDA uses the current device's compute capability (for example, `sm_89`).
+Native cache keys cover generated source, GPU dialect, target architecture, and
 a build-version tag. After changing your compiler/toolkit or compilation
 environment, delete the `native` directory above to rebuild. This development
 cache does not track toolchain files or headers automatically.
+
+### Precompiled native modules
+
+Call `RuntimeModule::precompile(arch, directory)` on the result of `compile`
+to build `<directory>/<native_key>.so` with hipcc or nvcc without opening a GPU.
+Use the same Catena revision and target architecture on the worker. Install
+the directory read-only and set `CATENA_NATIVE_STORE` to its path. Multiple
+directories are searched in order (colon-separated on Unix). Treat these
+paths as trusted executable code.
+
+The runtime loads a store hit directly. On a miss it normally uses the
+development cache and compiler. Set `CATENA_NATIVE_COMPILE=0` to refuse a miss
+with `ArtifactError::NotPrecompiled` even when a writable cache entry exists.
+`Runtime` and `SafeRuntime` also accept an explicit policy via `load_with_native`.

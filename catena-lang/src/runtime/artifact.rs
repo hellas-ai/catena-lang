@@ -154,6 +154,7 @@ impl RuntimeModule {
         let object = build(
             &self.source,
             target,
+            &key,
             Command::new(gpu_compiler(self.dialect)),
             None,
         )?;
@@ -179,8 +180,9 @@ impl RuntimeModule {
         build(
             &self.source,
             target,
+            &key,
             Command::new(gpu_compiler(self.dialect)),
-            native_cache_root().map(|root| (root, key)),
+            native_cache_root(),
         )
     }
 }
@@ -188,8 +190,9 @@ impl RuntimeModule {
 fn build(
     source: &str,
     target: NativeTarget<'_>,
+    key: &str,
     command: Command,
-    cache: Option<(PathBuf, String)>,
+    cache: Option<PathBuf>,
 ) -> Result<SharedObject, ArtifactError> {
     let dir = tempfile::Builder::new()
         .prefix("catena-module-")
@@ -201,10 +204,10 @@ fn build(
     let path = dir.path().join("module.so");
     let compile = || {
         fs::write(&module_path, source)?;
-        compile_uncached(&module_path, &path, target, command)
+        compile_uncached(&module_path, &path, target, key, command)
     };
-    if let Some((root, key)) = cache {
-        compile_cached(&root, &key, &path, compile)?;
+    if let Some(root) = cache {
+        compile_cached(&root, key, &path, compile)?;
     } else {
         compile()?;
     }
@@ -218,6 +221,7 @@ fn compile_uncached(
     module_path: &Path,
     so_path: &Path,
     target: NativeTarget<'_>,
+    key: &str,
     mut command: Command,
 ) -> Result<(), ArtifactError> {
     let compiler_display = command.get_program().to_string_lossy().into_owned();
@@ -229,6 +233,8 @@ fn compile_uncached(
                 // Name the target: otherwise hipcc runs rocm_agent_enumerator,
                 // which needs python and a visible GPU, and falls back to gfx906.
                 .arg(format!("--offload-arch={arch}"))
+                // Clang otherwise hashes the temporary source path into __hip_cuid.
+                .arg(format!("-cuid={key}"))
                 .arg("-fPIC")
                 .arg("--std=c++17")
                 // Keep multiply/add as separately rounded operations. This prevents a
@@ -424,8 +430,9 @@ cat "$source" > "$output"
             build(
                 &source,
                 target,
+                &key,
                 self.command(),
-                Some((self.cache.clone(), key)),
+                Some(self.cache.clone()),
             )
         }
 
@@ -470,8 +477,11 @@ cat "$source" > "$output"
             args.split(' ').any(|arg| arg == "--offload-arch=gfx1151"),
             "{args}"
         );
+        let key = native_key(b"generated source", GFX1151, NATIVE_CACHE_VERSION);
+        assert!(args.contains(&format!("-cuid={key}")));
         fixture.compile_for(SM89).unwrap();
         assert!(fixture.last_args().contains("-arch=sm_89"));
+        assert!(!fixture.last_args().contains("-cuid="));
         assert!(!fixture.last_args().contains("--offload-arch"));
     }
 
@@ -557,8 +567,9 @@ cat "$source" > "$output"
         fs::write(&fixture.cache, b"not a directory").unwrap();
         fixture.compile().unwrap();
         assert_eq!(fixture.calls(), 4);
+        let key = native_key(b"generated source", GFX1151, NATIVE_CACHE_VERSION);
         for _ in 0..2 {
-            build("generated source", GFX1151, fixture.command(), None).unwrap();
+            build("generated source", GFX1151, &key, fixture.command(), None).unwrap();
         }
         assert_eq!(fixture.calls(), 6);
     }

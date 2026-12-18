@@ -246,6 +246,8 @@ fn compile_uncached(
         }
         GpuDialect::Cuda => {
             command
+                // Drop local symbols, including nvcc's PID-based intermediate filename.
+                .arg("-Xlinker=-x")
                 .arg("-Xcompiler")
                 .arg("-fPIC")
                 .arg("--std=c++17")
@@ -481,6 +483,7 @@ cat "$source" > "$output"
         assert!(args.contains(&format!("-cuid={key}")));
         fixture.compile_for(SM89).unwrap();
         assert!(fixture.last_args().contains("-arch=sm_89"));
+        assert!(fixture.last_args().contains("-Xlinker=-x"));
         assert!(!fixture.last_args().contains("-cuid="));
         assert!(!fixture.last_args().contains("--offload-arch"));
     }

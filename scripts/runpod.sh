@@ -163,7 +163,7 @@ ssh_options() {
     -o PermitLocalCommand=no -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
     -o "UserKnownHostsFile=\"$state/known_hosts\"" -o GlobalKnownHostsFile=/dev/null
     -o "HostKeyAlias=runpod-${pod:-unselected}"
-    -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10
+    -o BatchMode=no -o StrictHostKeyChecking=ask -o ConnectTimeout=10
     -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
 }
 endpoint() {
@@ -262,7 +262,7 @@ case "$command" in
       case $(jq -r '.status' <<< "$info") in
         ERROR|TERMINATED|EXITED) fail "pod $pod stopped before SSH became ready; check the RunPod console";;
       esac
-      if endpoint "$info" && remote true >/dev/null 2>&1; then break; fi
+      if endpoint "$info" && remote true >/dev/null; then break; fi
       (( SECONDS < deadline )) || fail "SSH readiness timed out; pod $pod remains selected (status/stop available)"
       sleep 3
     done

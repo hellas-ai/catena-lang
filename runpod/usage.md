@@ -18,6 +18,11 @@ install -m 600 runpod/.env.runpod.example runpod/.env
 `RUNPOD_REGISTRY_AUTH_ID` is required: set it to your private registry credential
 ID from RunPod. `up` applies it when creating a pod or resuming a stopped pod.
 
+SSH asks for confirmation before saving a new pod host key in this checkout's
+`known_hosts` file. Previously trusted keys are checked automatically; changed
+keys are rejected. An unattended connection to an unknown host fails unless its
+key has already been trusted interactively.
+
 The [pod specification](pod.catena-dev.example.json) selects the development
 image and GPU constraints. With `gpu.id` omitted, `up` tries available NVIDIA
 GPUs from cheapest to most expensive using current catalog prices, keeping the

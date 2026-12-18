@@ -4,6 +4,7 @@
 - [Crates](crates/README.md): Rust interfaces, Lean backend, and CLI.
 - [Model runner application](apps/model-runner/README.md): uv-managed Python runner and model adapters.
 - [Run models](models/usage.md): checkpoint preparation, forward inference, and text generation.
+- [Script implementation](scripts/implementation.md): debugging/testing workflow and RunPod contents.
 - Model programs and certificates:
   - [SmolLM2](models/SmolLM2/README.md)
   - [Qwen3](models/Qwen3/README.md)

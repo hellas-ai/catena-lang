@@ -28,6 +28,11 @@ if [[ "$action" == publish ]]; then
   exit
 fi
 [[ -f "$file" ]] || fail "deployment $name is absent on this host; use models.sh deploy"
+if [[ "$action" == undeploy ]]; then
+  rm -- "$file"
+  printf 'Undeployed %s. Cached modules, weights, and results retained.\n' "$name"
+  exit
+fi
 if [[ "$action" == info ]]; then cat "$file"; exit; fi
 [[ "$action" == run ]] || fail "unknown host action: $action"
 operation=$1

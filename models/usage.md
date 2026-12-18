@@ -1,5 +1,9 @@
 # Running models
 
+These tools are for debugging and testing, not production. See the
+[implementation overview](../scripts/implementation.md) for script responsibilities
+and RunPod contents.
+
 Use [scripts/models.sh](../scripts/models.sh) for model operations. It is Bash
 orchestration: deployment builds/verifies locally and publishes artifacts;
 execution uses a named deployment already on the selected host.
@@ -64,6 +68,17 @@ created. Local usage is otherwise identical:
 Use `--target hip` during local deployment for HIP. Execution uses the deployed
 module's target. Model commands do not create or stop pods; stopping the pod retains
 its volume and caches, while deleting the pod removes them.
+
+To remove a deployment:
+
+```sh
+./scripts/models.sh undeploy qwen3 --backend runpod
+```
+
+This removes only its descriptor, retaining cached modules, weights, and run
+results. It waits for any active operation on that deployment to finish. Use
+`--backend local` for a local deployment. Removing an absent deployment reports
+an error.
 
 ## Deployment paths and weights
 

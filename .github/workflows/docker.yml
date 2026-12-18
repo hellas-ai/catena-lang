@@ -1,7 +1,11 @@
-name: Runpod Dev Image
+name: RunPod Image
 
 on:
   workflow_dispatch:
+  # Temporary: allow image builds before this workflow reaches the default branch.
+  push:
+    branches:
+      - catena2
 
 env:
   REGISTRY: ghcr.io
@@ -9,15 +13,17 @@ env:
 
 jobs:
   image:
-    name: Build and publish Runpod dev image
+    name: Build and publish Catena RunPod image
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
 
     steps:
-      - name: Checkout repository
+      - name: Checkout selected branch
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -35,17 +41,30 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=ref,event=branch
-            type=sha,prefix=sha-
-            type=raw,value=latest
+            type=ref,event=branch,prefix=branch-
+            type=sha,prefix=sha-,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           file: runpod/dev-image/Dockerfile
+          platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Show image selection
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            printf 'Published images:\n```\n%s\n```\n\n' "$IMAGE_TAGS"
+            printf 'Run this exact image:\n```sh\n./scripts/runpod.sh up --image %s/%s@%s\n```\n' \
+              "$REGISTRY" "${IMAGE_NAME,,}" "$IMAGE_DIGEST"
+          } >> "$GITHUB_STEP_SUMMARY"

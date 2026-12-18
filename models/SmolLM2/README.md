@@ -1,0 +1,37 @@
+# SmolLM2
+
+Import `SmolLM2` to use `CatenaLean.Models.SmolLM2.program` and
+`CatenaLean.Models.SmolLM2.certificate`. This is part of the `Models` Lake library.
+
+SmolLM2-135M forward computation with runtime prompt length `n` (a u64 ABI argument),
+and a runtime-owned byte arena. One `program` and one `certificate` cover every
+ABI-valid call. The host creates its grid and checks `0 < n ≤ 8192` and the
+required arena size before launching; invalid configurations return status 1.
+
+The host launches embedding, loops over 30 decoder layers, and launches final
+normalization and the output head. Each layer has 15 ordered launches: input
+RMSNorm; Q/K/V projections; Q/K RoPE; attention; output
+projection; residual; RMSNorm; gate/up projections; SiLU gating; down projection;
+and residual. A successful call makes 453 launches. Launch completion orders
+producer and consumer stages; intermediate tensors remain in the arena.
+
+Each stage currently uses one participant owning the arena. The launch schedule
+is explicit, but work within stages is still scalar. Tensor partitioning and
+parallel stage kernels remain to be implemented. Modulo addressing guarantees
+arena bounds, not that an access targets the intended tensor.
+
+Loop bounds and layout offsets are evaluated from `n` at runtime. Host size checks
+use wrapping `u64` arithmetic; the checked prompt bound proves that the arena size does not wrap. Kernel byte accesses retain the arena-bounded modulo
+addressing convention. Weights, token IDs, scratch, and output contents are arbitrary;
+there is no per-length compilation, certificate, or Lean check before execution.
+
+The postcondition combines `ABI.postcondition` (full memory resources recovered,
+no outstanding tokens) with success `[0]` or error `[1]`. The proof establishes
+safety and termination, not end-to-end numerical correctness. Loop credits are
+conservative proof-only budgets, not runtime work counters.
+
+```sh
+lake build SmolLM2.Certificate
+```
+
+See the [Lean backend](../../crates/catena-lean-core/README.md).

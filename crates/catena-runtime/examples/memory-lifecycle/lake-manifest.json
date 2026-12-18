@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "catena_lean",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "../../../catena-lean-core/lean",
+   "copy": false,
+   "configFile": "lakefile.toml"}],
+ "name": "memory_lifecycle",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

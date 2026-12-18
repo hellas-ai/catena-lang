@@ -1,4 +1,0 @@
-# All 32 lanes must participate convergently; xor mask is in 0..31.
-(theory program type {
- (arr cuda.warp.shuffle-xor-f32 : {(f32 val) (u32 val)} -> (f32 val))
-})

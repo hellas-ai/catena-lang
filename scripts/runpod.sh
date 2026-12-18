@@ -1,336 +1,340 @@
 #!/usr/bin/env bash
+# Run generated modules using the CLI installed in the pod image. Requires bash, git, curl, jq, rsync, SSH, flock.
+# Do not trace credentials, even when invoked with bash -x/-v.
+set +x +v
 set -euo pipefail
-
-RUNPOD_API_URL="${RUNPOD_API_URL:-https://rest.runpod.io/v1}"
-RUNPOD_GRAPHQL_URL="${RUNPOD_GRAPHQL_URL:-https://api.runpod.io/graphql}"
-
-if [[ -n "${RUNPOD_ENV_FILE:-}" ]]; then
-  if [[ ! -f "$RUNPOD_ENV_FILE" ]]; then
-    echo "RUNPOD_ENV_FILE does not exist: $RUNPOD_ENV_FILE" >&2
-    exit 2
-  fi
-
-  set -a
-  # shellcheck source=/dev/null
-  source "$RUNPOD_ENV_FILE"
-  set +a
-fi
+umask 077
 
 usage() {
-  cat <<'EOF'
-Usage:
-  scripts/runpod.sh pod-create <pod-spec.json> [container-registry-auth-id]
-  scripts/runpod.sh pod-list
-  scripts/runpod.sh pod-start <pod-id>
-  scripts/runpod.sh pod-stop <pod-id>
-  scripts/runpod.sh pod-delete <pod-id>
-  scripts/runpod.sh graphql <query-file>
-  scripts/runpod.sh gpu-types
-  scripts/runpod.sh gpu-candidates [SECURE|COMMUNITY] [max-price]
+  cat <<'HELP'
+Usage: scripts/runpod.sh <command>
+  up [--image IMAGE] [spec.json]  Create/resume the pod and wait for SSH
+  status                      Show the selected pod
+  exec -- <command> [args...]  Run a command in the remote workspace
+  shell                       Open an interactive Bash session
+  push <local> <remote-path>   Upload a module directory or input JSON file
+  push-file <local> <remote>   Upload one explicit file, verify checksum, reuse matching file
+  pull <remote-path> <local>   Download results (remote path relative to workspace)
+  stop                        Stop the pod, preserving its volume
+  delete --yes                Delete the pod and its volume, clearing local selection
 
-Optional:
-  RUNPOD_ENV_FILE      Optional env file to load.
-  RUNPOD_API_URL       Override the Runpod REST API URL.
-  RUNPOD_GRAPHQL_URL   Override the Runpod GraphQL API URL.
-  RUNPOD_OUTPUT        Set to json to print full JSON responses.
-
-Required:
-  RUNPOD_API_KEY       Runpod API key.
-
-For pod-create:
-  RUNPOD_REGISTRY_AUTH_ID
-                       Required unless provided as a pod-create argument.
-
-Notes:
-  Set RUNPOD_ENV_FILE when you want the script to load variables from a file.
-  Create the private GHCR registry auth manually in Runpod, then put its ID in
-  RUNPOD_REGISTRY_AUTH_ID or pass it to pod-create.
-  pod-create injects the container registry auth ID and strips _comment fields
-  from the JSON spec before sending it to Runpod.
-EOF
+Configuration: runpod/.env (or RUNPOD_ENV_FILE). See runpod/usage.md.
+HELP
 }
-
-require_env() {
-  local name="$1"
-  if [[ -z "${!name:-}" ]]; then
-    echo "missing required environment variable: $name" >&2
-    exit 2
-  fi
+fail() { echo "runpod: $*" >&2; exit 2; }
+case "${1:-help}" in help|-h|--help) usage; exit 0;; esac
+root=$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)
+cd "$root"
+# Reject symlinks in every component, including parent directories. Never resolve
+# an explicitly selected upload through a link into an unrelated local directory.
+no_symlinks() {
+  local part current=$PWD
+  local parts=()
+  [[ "$1" != *$'\n'* && "$1" != *$'\r'* ]] || fail 'newlines are not allowed in upload paths'
+  [[ "$1" != /* ]] || current=/
+  IFS=/ read -r -a parts <<< "$1"
+  for part in "${parts[@]}"; do
+    current="$current/$part"
+    [[ ! -L "$current" ]] || fail "symlink not allowed: $current"
+  done
 }
-
+private_file() {
+  local mode
+  [[ -f "$1" && -O "$1" ]] || fail "$2 must be a regular file owned by the current user"
+  mode=$(stat -Lc '%a' -- "$1")
+  (( (8#$mode & 077) == 0 )) || fail "$2 must not be accessible to group/others; use chmod 600 on that file"
+}
+env_file=${RUNPOD_ENV_FILE:-$root/runpod/.env}
+if [[ -f "$env_file" ]]; then
+  private_file "$env_file" 'RunPod configuration'
+  # This is trusted local shell configuration, never a downloaded env file.
+  # shellcheck source=/dev/null
+  source "$env_file"
+  set +x +v
+elif [[ -n "${RUNPOD_ENV_FILE:-}" ]]; then
+  fail "configuration file not found: $env_file"
+fi
+# The token is used only inside api(), not inherited by SSH/rsync subprocesses.
+export -n RUNPOD_API_KEY RUNPOD_REGISTRY_AUTH_ID
+for tool in git curl jq rsync ssh flock stat sha256sum; do
+  command -v "$tool" >/dev/null || fail "required tool missing: $tool"
+done
+state=$(git rev-parse --git-path runpod)
+mkdir -p "$state"
+chmod 700 "$state"
+# Independent worktrees have independent pod selections.
+exec 9>"$state/lock"
+flock -n 9 || fail "another RunPod command is active for this checkout"
+if [[ ! -f "$state/workspace" ]]; then
+  printf 'catena-%s\n' "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" > "$state/workspace"
+fi
+workspace="/workspace/$(cat "$state/workspace")"
+api_url=https://api.runpod.io/v2
 api() {
-  local method="$1"
-  local path="$2"
-  shift 2
-
-  require_env RUNPOD_API_KEY
-  curl --fail-with-body --silent --show-error \
-    --request "$method" \
-    --url "$RUNPOD_API_URL/$path" \
-    --header "Authorization: Bearer $RUNPOD_API_KEY" \
-    "$@"
-}
-
-json_api() {
-  local method="$1"
-  local path="$2"
-  local file="$3"
-
-  api "$method" "$path" \
-    --header "Content-Type: application/json" \
-    --data-binary "@$file"
-}
-
-pretty_json() {
-  local tmp
-  tmp="$(mktemp)"
-  cat > "$tmp"
-
-  if [[ -s "$tmp" ]] && jq . "$tmp" >/dev/null 2>&1; then
-    jq . "$tmp"
-  else
-    cat "$tmp"
+  [[ -n "${RUNPOD_API_KEY:-}" ]] || fail 'set RUNPOD_API_KEY in runpod/.env'
+  [[ "$RUNPOD_API_KEY" != *$'\n'* && "$RUNPOD_API_KEY" != *$'\r'* ]] || fail 'invalid API key'
+  # Keep headers and response bodies out of argv and ignore ~/.curlrc.
+  local response status body
+  response=$(curl -q --silent --show-error --proto '=https' --tlsv1.2 \
+    --connect-timeout 15 --max-time 60 --write-out '\n%{http_code}' \
+    --request "$1" --url "$api_url/$2" \
+    --header @<(printf 'Authorization: Bearer %s\n' "$RUNPOD_API_KEY") "${@:3}") || return $?
+  status=${response##*$'\n'}
+  body=${response%$'\n'*}
+  if [[ "$status" != 2[0-9][0-9] ]]; then
+    printf 'runpod: %s %s returned HTTP %s\n' "$1" "$2" "$status" >&2
+    # Show only diagnostic strings; redact the token and request environment
+    # values if the API echoes them. JSON quoting escapes terminal controls.
+    printf '%s' "$body" | jq -c --slurpfile secrets <(
+      printf '%s' "$RUNPOD_API_KEY" | jq -Rs .
+      printf '%s' "${RUNPOD_REGISTRY_AUTH_ID:-}" | jq -Rs .
+      printf '%s' "${payload:-null}" | jq '[.env // {} | .. | strings]'
+    ) '
+      ($secrets | flatten | map(select(length > 0)) | sort_by(length) | reverse) as $hide
+      | [.title, .detail, (.errors // [] | .[])] | map(select(type == "string"))
+      | map(reduce $hide[] as $secret (. ; split($secret) | join("[redacted]")))
+      | select(length > 0)
+    ' >&2 2>/dev/null || true
+    # Only an explicit capacity rejection permits trying a different GPU.
+    if [[ "$1" == POST && "$2" == pods && "$status" == 400 ]] &&
+      jq -e '.detail == "There are no longer any instances available with the requested specifications. Please refresh and try again."' <<< "$body" >/dev/null 2>&1; then
+      return 75
+    fi
+    return 22
   fi
-
-  rm -f "$tmp"
+  printf '%s' "$body"
 }
-
-output_json() {
-  [[ "${RUNPOD_OUTPUT:-}" == "json" ]]
-}
-
-pod_summary() {
-  if output_json; then
-    pretty_json
-    return
+create_pod() {
+  local payload=$1 catalog query candidates candidate result rc
+  if jq -e '.gpu.id != null or .cpu != null' <<< "$payload" >/dev/null; then
+    printf '%s' "$payload" | api POST pods --header 'Content-Type: application/json' --data-binary @-
+    return $?
   fi
-
-  jq -r '
-    def text($value): if $value == null or $value == "" then "-" else ($value | tostring) end;
-    def ssh_port: (.portMappings["22"] // .portMappings[22] // "-");
-    [
-      ["id", (.id // "-")],
-      ["name", (.name // "-")],
-      ["status", (.desiredStatus // .runtimeStatus // "-")],
-      ["gpu", (.gpu.displayName // .machine.gpuDisplayName // .machine.gpuType.displayName // "-")],
-      ["vcpu", text(.vcpuCount)],
-      ["ram", (if .memoryInGb then ((.memoryInGb | tostring) + "GB") else "-" end)],
-      ["cost/hr", text(.costPerHr // .machine.costPerHr // .machine.currentPricePerGpu)],
-      ["public ip", text(.publicIp)],
-      ["ssh port", (ssh_port | tostring)]
-    ]
-    | .[]
-    | @tsv
-  ' | column -t -s $'\t'
+  # Catalog filtering mirrors the placement constraints; creation remains the
+  # authority because capacity can disappear between lookup and allocation.
+  query=$(jq -r '
+    {include: "AVAILABILITY", product: "POD", cloud: (.cloud // "SECURE"),
+     count: (.gpu.count // 1), cudaVersions: (.gpu.allowedCudaVersions // [] | join(",")),
+     minCudaVersion: .gpu.minCudaVersion, minVcpuCountPerGpu: .gpu.minVcpuCountPerGpu,
+     minRamPerGpu: .gpu.minRamPerGpu}
+    | to_entries | map(select(.value != null and .value != ""))
+    | map("\(.key)=\(.value | tostring | @uri)") | join("&")
+  ' <<< "$payload") || return $?
+  catalog=$(api GET "catalog/gpus?$query") || return $?
+  candidates=$(printf '%s' "$catalog" | jq -c --slurpfile spec <(printf '%s' "$payload") '
+    ($spec[0].cloud // "SECURE" | ascii_downcase) as $cloud
+    | [$spec[0].dataCenterIds // [] | .[]] as $centers
+    | [.gpus[]
+       | select(.manufacturer == "NVIDIA" and .[$cloud] == true)
+       | select(.availability == "LOW" or .availability == "MEDIUM" or .availability == "HIGH")
+       | select(($centers | length) == 0 or any(.dataCenters[]?;
+           .id as $id | ($centers | index($id)) != null and .availability != "NONE"))
+       | {id, price: .price[$cloud]}
+       | select((.price | type) == "number" and .price > 0)]
+    | sort_by(.price, .id) | .[]
+  ') || return $?
+  [[ -n "$candidates" ]] || fail 'no available NVIDIA GPUs match the pod specifications'
+  while IFS= read -r candidate; do
+    printf 'Trying GPU %s (catalog price $%s/hour)...\n' \
+      "$(jq -r .id <<< "$candidate")" "$(jq -r .price <<< "$candidate")" >&2
+    payload=$(jq --arg id "$(jq -r .id <<< "$candidate")" '.gpu.id = $id' <<< "$payload") || return $?
+    if result=$(printf '%s' "$payload" | api POST pods --header 'Content-Type: application/json' --data-binary @-); then
+      printf '%s' "$result"
+      return 0
+    else
+      rc=$?
+      # Never retry ambiguous failures: the previous request may have created a pod.
+      [[ "$rc" == 75 ]] || return "$rc"
+    fi
+  done <<< "$candidates"
+  fail 'no candidate GPU could be allocated; try again later'
 }
 
-pods_table() {
-  if output_json; then
-    pretty_json
-    return
-  fi
-
-  jq -r '
-    def text($value): if $value == null or $value == "" then "-" else ($value | tostring) end;
-    def pods:
-      if type == "array" then .
-      elif .pods then .pods
-      elif .data then .data
-      else []
-      end;
-    def ssh_port: (.portMappings["22"] // .portMappings[22] // "-");
-    (
-      ["ID", "NAME", "STATUS", "VCPU", "RAM", "COST/HR", "IP", "SSH"],
-      (pods[] | [
-        text(.id),
-        text(.name),
-        text(.desiredStatus // .runtimeStatus),
-        text(.vcpuCount),
-        (if .memoryInGb then ((.memoryInGb | tostring) + "GB") else "-" end),
-        text(.costPerHr // .machine.costPerHr // .machine.currentPricePerGpu),
-        text(.publicIp),
-        (ssh_port | tostring)
-      ])
-    )
-    | @tsv
-  ' | column -t -s $'\t'
+selected() {
+  [[ -s "$state/pod" ]] || fail 'no pod selected; run scripts/runpod.sh up'
+  pod=$(cat "$state/pod")
+  [[ "$pod" =~ ^[a-zA-Z0-9_-]+$ ]] || fail 'invalid saved pod ID'
 }
-
-graphql() {
-  local query="$1"
-
-  require_env RUNPOD_API_KEY
-  jq -n --arg query "$query" '{query: $query}' \
-    | curl --fail-with-body --silent --show-error \
-      --request POST \
-      --url "$RUNPOD_GRAPHQL_URL" \
-      --header "Authorization: Bearer $RUNPOD_API_KEY" \
-      --header "Content-Type: application/json" \
-      --data-binary @-
+ssh_options() {
+  [[ -n "${RUNPOD_SSH_KEY:-}" ]] || fail 'set RUNPOD_SSH_KEY to your private key'
+  private_file "$RUNPOD_SSH_KEY" 'SSH private key'
+  ssh_args=(-F /dev/null -i "$RUNPOD_SSH_KEY" -o IdentitiesOnly=yes
+    -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes
+    -o PermitLocalCommand=no -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
+    -o "UserKnownHostsFile=\"$state/known_hosts\"" -o GlobalKnownHostsFile=/dev/null
+    -o "HostKeyAlias=runpod-${pod:-unselected}"
+    -o BatchMode=no -o StrictHostKeyChecking=ask -o ConnectTimeout=10
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
 }
-
-command="${1:-}"
+endpoint() {
+  local info=$1
+  host=$(jq -r '.ssh.direct.host // empty' <<< "$info")
+  port=$(jq -r '.ssh.direct.port // empty' <<< "$info")
+  [[ "$host" =~ ^[a-zA-Z0-9.:_-]+$ && "$port" =~ ^[0-9]+$ ]]
+}
+connect() {
+  selected
+  ssh_options
+  local info
+  info=$(api GET "pods/$pod")
+  endpoint "$info" || fail 'SSH endpoint unavailable; run scripts/runpod.sh up'
+}
+remote() {
+  local tty=()
+  if [[ "${1:-}" == -t ]]; then tty=(-t); shift; fi
+  # Arguments are deliberately quoted locally for remote Bash.
+  # shellcheck disable=SC2029
+  ssh "${ssh_args[@]}" -p "$port" "${tty[@]}" "root@$host" "bash -lc $(quote "$*")"
+}
+# Quote arguments for the remote Bash shell, including spaces and shell metacharacters.
+quote() { printf '%q ' "$@"; }
+transport() {
+  # rsync parses -e itself: quotes are doubled, and backslashes are literal.
+  local arg
+  for arg in ssh "${ssh_args[@]}" -p "$port"; do
+    printf "'%s' " "${arg//\'/\'\'}"
+  done
+}
+relative_path() {
+  [[ -n "$1" && "$1" != /* && "/$1/" != */../* ]] || fail 'remote path must be relative and cannot contain ..'
+}
+command=$1
+shift
 case "$command" in
-  pod-create)
-    spec="${2:?pod spec JSON path is required}"
-    registry_auth_id="${3:-${RUNPOD_REGISTRY_AUTH_ID:-}}"
-    if [[ -z "$registry_auth_id" ]]; then
-      cat >&2 <<'EOF'
-missing Runpod container registry auth ID
-
-Create the private GHCR registry auth manually in Runpod, then either:
-  - set RUNPOD_REGISTRY_AUTH_ID in .env
-  - pass it as: scripts/runpod.sh pod-create <pod-spec.json> <registry-auth-id>
-EOF
-      exit 2
+  up)
+    [[ -n "${RUNPOD_REGISTRY_AUTH_ID:-}" ]] || fail 'set RUNPOD_REGISTRY_AUTH_ID in runpod/.env'
+    requested_image=${RUNPOD_IMAGE:-}
+    spec=
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --image)
+          [[ $# -ge 2 && -n "$2" ]] || fail '--image requires an image reference'
+          requested_image=$2
+          shift 2
+          ;;
+        -*) fail "unknown up option: $1";;
+        *) [[ -z "$spec" ]] || fail 'usage: runpod up [--image IMAGE] [spec.json]'; spec=$1; shift;;
+      esac
+    done
+    if [[ -n "$spec" && -z "$requested_image" ]]; then
+      requested_image=$(jq -er '.image | select(type == "string" and length > 0)' "$spec")
     fi
-
-    tmp="$(mktemp)"
-    trap 'rm -f "$tmp"' EXIT
-    jq \
-      --arg id "$registry_auth_id" \
-      '
-        .containerRegistryAuthId = $id
-        | del(._comment)
-      ' "$spec" > "$tmp"
-    json_api POST pods "$tmp" | pod_summary
-    ;;
-  pod-list)
-    api GET pods | pods_table
-    ;;
-  pod-start)
-    id="${2:?pod id is required}"
-    api POST "pods/$id/start" | pod_summary
-    ;;
-  pod-stop)
-    id="${2:?pod id is required}"
-    api POST "pods/$id/stop" | pod_summary
-    ;;
-  pod-delete)
-    id="${2:?pod id is required}"
-    api DELETE "pods/$id" | pod_summary
-    ;;
-  graphql)
-    query_file="${2:?GraphQL query file is required}"
-    if [[ ! -f "$query_file" ]]; then
-      echo "GraphQL query file does not exist: $query_file" >&2
-      exit 2
-    fi
-
-    graphql "$(cat "$query_file")" | pretty_json
-    ;;
-  gpu-types)
-    graphql '
-      query GpuTypes {
-        gpuTypes {
-          id
-          displayName
-          memoryInGb
-          secureCloud
-          communityCloud
-          securePrice
-          communityPrice
-          secureSpotPrice
-          communitySpotPrice
-        }
-      }
-    ' | if output_json; then
-      jq 'if .errors then . else .data.gpuTypes end'
+    spec=${spec:-$root/runpod/pod.catena-dev.example.json}
+    ssh_options
+    if [[ -s "$state/pod" ]]; then
+      selected
+      info=$(api GET "pods/$pod")
+      current_image=$(jq -r '.image // empty' <<< "$info")
+      if [[ -n "$requested_image" && "$requested_image" != "$current_image" ]]; then
+        fail "pod $pod uses $current_image; download results and delete it before selecting $requested_image"
+      fi
+      if [[ $(jq -r '.status' <<< "$info") == EXITED &&
+            $(jq -r '.registry // empty' <<< "$info") != "$RUNPOD_REGISTRY_AUTH_ID" ]]; then
+        payload=$(printf '%s' "$RUNPOD_REGISTRY_AUTH_ID" | jq -Rs '{registry: .}')
+        printf '%s' "$payload" | api PATCH "pods/$pod" --header 'Content-Type: application/json' --data-binary @- >/dev/null
+        info=$(api GET "pods/$pod")
+      fi
+      case $(jq -r '.status' <<< "$info") in
+        EXITED) api POST "pods/$pod/action" --header 'Content-Type: application/json' --data '{"action":"start"}' >/dev/null;;
+        PROVISIONING|STARTING|RUNNING) ;;
+        *) fail "pod $pod cannot be resumed; check its status in the RunPod console";;
+      esac
     else
-      jq -r '
-        if type == "object" and has("errors") then
-          ["ERROR", (.errors | map(.message) | join("; "))]
-        else
-          (
-            ["ID", "NAME", "MEM", "SECURE", "SECURE$/HR", "COMMUNITY", "COMMUNITY$/HR"],
-            (.data.gpuTypes[]
-              | [
-                  .id,
-                  .displayName,
-                  ((.memoryInGb | tostring) + "GB"),
-                  (.secureCloud | tostring),
-                  ((.securePrice // "-") | tostring),
-                  (.communityCloud | tostring),
-                  ((.communityPrice // "-") | tostring)
-                ])
-          )
-        end
-        | @tsv
-      ' | column -t -s $'\t'
+      payload=$(jq --arg image "$requested_image" \
+        --rawfile registry <(printf '%s' "$RUNPOD_REGISTRY_AUTH_ID") '
+        del(._comment)
+        | if $image != "" then .image = $image else . end
+        | .registry = $registry
+      ' "$spec")
+      info=$(create_pod "$payload")
+      pod=$(jq -er '.id | select(type == "string" and length > 0)' <<< "$info")
+      printf '%s\n' "$pod" > "$state/pod"
+    fi
+    # Select a per-pod host-key identity now that creation/resume resolved the ID.
+    selected
+    ssh_options
+    timeout=${RUNPOD_READY_TIMEOUT:-300}
+    [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || fail 'RUNPOD_READY_TIMEOUT must be a positive number of seconds'
+    deadline=$((SECONDS + timeout))
+    echo "Waiting for pod $pod SSH..." >&2
+    while true; do
+      info=$(api GET "pods/$pod")
+      case $(jq -r '.status' <<< "$info") in
+        ERROR|TERMINATED|EXITED) fail "pod $pod stopped before SSH became ready; check the RunPod console";;
+      esac
+      if endpoint "$info" && remote true >/dev/null; then break; fi
+      (( SECONDS < deadline )) || fail "SSH readiness timed out; pod $pod remains selected (status/stop available)"
+      sleep 3
+    done
+    echo "Ready: pod $pod, image $(jq -r .image <<< "$info")"
+    ;;
+  status) [[ $# == 0 ]] || fail 'usage: runpod status'; selected; api GET "pods/$pod" | jq '{id, name, status, image}';;
+  exec)
+    [[ "${1:-}" == -- ]] || fail 'usage: runpod exec -- command [args...]'
+    shift
+    [[ $# -gt 0 ]] || fail 'a remote command is required'
+    connect
+    remote "mkdir -p $(quote "$workspace")"
+    remote "cd $(quote "$workspace") && $(quote "$@")"
+    ;;
+  shell)
+    [[ $# == 0 ]] || fail 'usage: runpod shell'
+    connect
+    remote "mkdir -p $(quote "$workspace")"
+    remote -t "cd $(quote "$workspace") && exec bash -i"
+    ;;
+  push-file)
+    [[ $# == 2 ]] || fail 'usage: runpod push-file <local-file> <remote-path>'
+    no_symlinks "$1"
+    [[ -f "$1" ]] || fail 'push-file requires a regular file'
+    relative_path "$2"
+    checksum=$(sha256sum -- "$1")
+    checksum=${checksum%% *}
+    connect
+    remote "mkdir -p $(quote "$workspace/$(dirname "$2")")"
+    if remote "test -f $(quote "$workspace/$2") && test \"\$(sha256sum -- $(quote "$workspace/$2") | cut -d ' ' -f1)\" = $(quote "$checksum")"; then
+      echo "Cached: $2"
+    else
+      temporary="$workspace/$2.partial"
+      rsync -pt -s --partial -e "$(transport)" -- "$1" "root@$host:$temporary"
+      remote "test \"\$(sha256sum -- $(quote "$temporary") | cut -d ' ' -f1)\" = $(quote "$checksum") && mv -- $(quote "$temporary") $(quote "$workspace/$2")"
     fi
     ;;
-  gpu-candidates)
-    cloud="${2:-SECURE}"
-    max_price="${3:-0.50}"
-    case "$cloud" in
-      SECURE|COMMUNITY) ;;
-      *)
-        echo "cloud must be SECURE or COMMUNITY" >&2
-        exit 2
-        ;;
-    esac
-
-    graphql '
-      query GpuTypes {
-        gpuTypes {
-          id
-          displayName
-          memoryInGb
-          secureCloud
-          communityCloud
-          securePrice
-          communityPrice
-        }
-      }
-    ' | jq --arg cloud "$cloud" --argjson max_price "$max_price" '
-      if .errors then
-        {errors}
+  push|pull)
+    [[ $# == 2 ]] || fail "usage: runpod $command <source> <destination>"
+    if [[ "$command" == push ]]; then
+      relative_path "$2"
+      no_symlinks "$1"
+      if [[ -d "$1" ]]; then
+        no_symlinks "$1/meta.json"
+        [[ -f "$1/meta.json" ]] || fail 'module directory must contain meta.json'
+        source_file=$(jq -er '.source_file | select(. == "source.cu" or . == "source.hip")' "$1/meta.json") || fail 'module metadata must reference source.cu or source.hip'
+        no_symlinks "$1/$source_file"
+        [[ -f "$1/$source_file" ]] || fail "module source missing: $source_file"
+        connect
+        remote "mkdir -p $(quote "$workspace/$2")"
+        printf '%s\n' meta.json "$source_file" | rsync -ptz -s --files-from=- \
+          -e "$(transport)" -- "${1%/}/" "root@$host:$workspace/${2%/}/"
       else
-        .data.gpuTypes
-        | map(
-            if $cloud == "SECURE" then
-              select(.secureCloud and .securePrice > 0 and .securePrice <= $max_price)
-              | . + {price: .securePrice}
-            else
-              select(.communityCloud and .communityPrice > 0 and .communityPrice <= $max_price)
-              | . + {price: .communityPrice}
-            end
-          )
-        | sort_by(.price, -.memoryInGb, .id)
-        | map({
-            id,
-            displayName,
-            memoryInGb,
-            price
-          })
-      end
-    ' | if output_json; then
-      cat
+        [[ -f "$1" && "$1" == *.json ]] || fail 'push expects a generated module directory or input JSON file'
+        jq -e 'type == "array"' "$1" >/dev/null || fail 'input JSON must be an array of ABI arguments'
+        connect
+        remote "mkdir -p $(quote "$workspace/$(dirname "$2")")"
+        rsync -ptz -s -e "$(transport)" -- "$1" "root@$host:$workspace/$2"
+      fi
     else
-      jq -r '
-        if type == "object" and has("errors") then
-          ["ERROR", (.errors | map(.message) | join("; "))]
-        else
-          (
-          ["ID", "NAME", "MEM", "PRICE/HR"],
-          (.[] | [
-            .id,
-            .displayName,
-            ((.memoryInGb | tostring) + "GB"),
-            (.price | tostring)
-          ])
-          )
-        end
-        | @tsv
-      ' | column -t -s $'\t'
+      relative_path "$1"
+      connect
+      rsync -rlptz -s -e "$(transport)" -- "root@$host:$workspace/$1" "$2"
     fi
     ;;
-  -h|--help|help|"")
-    usage
+  stop) [[ $# == 0 ]] || fail 'usage: runpod stop'; selected; api POST "pods/$pod/action" --header 'Content-Type: application/json' --data '{"action":"stop"}' >/dev/null; echo "Stopped pod $pod";;
+  delete)
+    [[ $# == 1 && "$1" == --yes ]] || fail 'usage: runpod delete --yes (deletes the pod volume)'
+    selected
+    api DELETE "pods/$pod" >/dev/null
+    rm -f "$state/pod"
+    echo "Deleted pod $pod"
     ;;
-  *)
-    echo "unknown command: $command" >&2
-    usage >&2
-    exit 2
-    ;;
+  *) fail "unknown command: $command";;
 esac

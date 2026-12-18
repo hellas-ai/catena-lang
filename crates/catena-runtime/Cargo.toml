@@ -1,0 +1,15 @@
+[package]
+name = "catena-runtime"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+catena-core = { path = "../catena-core" }
+tempfile = "3"
+libloading = "0.9"
+libc = "0.2"
+libffi = "5.2"
+sha2 = "0.10"
+serde_json = "1"
+thiserror = "2"

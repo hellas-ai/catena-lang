@@ -1,6 +1,0 @@
-{
-  "files": [
-    "stdlib/**/*.hex",
-    "report/elaboration/generated.hex"
-  ]
-}

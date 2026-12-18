@@ -1,0 +1,14 @@
+name = "catena_lean"
+version = "0.1.0"
+defaultTargets = ["CatenaLean"]
+
+[[input_dir]]
+name = "nativeSupport"
+path = "CatenaLean/Codegen"
+text = true
+
+[[lean_lib]]
+name = "CatenaLean"
+extraDepTargets = ["nativeSupport"]
+roots = ["CatenaLean", "CatenaLean.Api.FFI", "CatenaLean.Validation", "CatenaLean.Tests.Execution"]
+

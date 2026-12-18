@@ -1,0 +1,5 @@
+{
+  "module": "Certificate",
+  "program": "CatenaLean.E2E.NaiveMatmul.program",
+  "certificate": "CatenaLean.E2E.NaiveMatmul.certificate"
+}

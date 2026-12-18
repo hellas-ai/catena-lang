@@ -21,8 +21,11 @@ jobs:
         with:
           components: rustfmt
 
+      - name: Build Lean core and models
+        uses: leanprover/lean-action@v1
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Run tests
-        run: cargo test --all
+        run: cargo test --workspace --locked

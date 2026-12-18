@@ -1,0 +1,11 @@
+name = "tiled_matmul_example"
+version = "0.1.0"
+defaultTargets = ["TiledMatmulExample"]
+
+[[require]]
+name = "catena_lean"
+path = "../../../crates/catena-lean-core/lean"
+
+[[lean_lib]]
+name = "TiledMatmulExample"
+roots = ["Program", "Certificate", "Proofs.Host"]

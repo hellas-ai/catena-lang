@@ -22,3 +22,8 @@ target/
 /runpod/id_*
 /runpod/known_hosts*
 /runpod/pod.*.local.json
+
+# Python model runner
+__pycache__/
+*.pyc
+.venv/

@@ -141,3 +141,32 @@ CATENA_TEST_GPU_DIALECT=cuda CATENA_TEST_GPU_COMPILER=nvcc \
 
 The ordinary tests exercise libffi with g++ entrypoints and a separate CPU GPU-API stub;
 the opt-in test compiles and launches a real device kernel.
+
+## Persistent CLI sessions
+
+`catena runtime session MODULE` compiles/loads once and reads JSON lines from
+stdin, returning one JSON response per request on stdout. Compiler diagnostics
+use stderr. EOF drops all retained buffers. The initial response is
+`{"ready":true,"compile_load_seconds":...}`. Requests support:
+
+```json
+{"op":"upload","id":"weights","file":"weights.f32"}
+{"op":"allocate","id":"scratch","bytes":4096}
+{"op":"call","entry":"forward","inputs":[{"mem":"weights"},{"u64":1}],"outputs":[null,"weights"]}
+{"op":"download","id":"weights","file":"slice.bin","offset":0,"length":16}
+{"op":"drop","id":"weights"}
+```
+
+The call example illustrates the protocol, not a particular model's ABI. Inputs
+and outputs must match the selected entry. Session calls currently support `mem`
+and `u64`. Each memory input is consumed; memory output names retain returned
+ownership, including when reusing an input name. Scalars require null output
+names. Duplicate/unknown handles and collisions are rejected before invocation.
+A failed request returns `{"ok":false,"error":...}` and terminates the session.
+Success responses contain `ok`, `result`, and elapsed `seconds`.
+
+Binary uploads use bounded host chunks. Downloads select a checked byte range
+and create a new file without overwriting. No buffers are downloaded implicitly.
+`Mem::upload_range` and `Mem::download_range` provide the same bounded transfers
+to Rust callers. The [model runner](../../models/usage.md) uses sessions to retain
+weights throughout autoregressive generation.

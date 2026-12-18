@@ -2,7 +2,7 @@
 
 Generate code locally and run it on a RunPod GPU. The image contains the normal
 `catena` CLI and CUDA compilation tools. Only explicitly selected modules and
-inputs are uploaded; no repository source is synchronized to the pod.
+input/request files are uploaded; no repository source is synchronized to the pod.
 
 ## Setup
 
@@ -58,7 +58,7 @@ image. Requesting a different image for that pod fails: download needed results,
 run `delete --yes`, then create a pod with the new image. Rebuilding a tag does not
 update an existing pod.
 
-Runtime changes require committing/pushing the branch and triggering the action.
+Runtime, Python runner, and model adapter changes require committing/pushing the branch and triggering the action.
 Program changes only require local generation and upload. Generate with the same
 commit as the selected image when changing codegen or ABI conventions.
 
@@ -141,11 +141,34 @@ See [RunPod's restart documentation](https://docs.runpod.io/pods/troubleshooting
 The [image workflow](../.github/workflows/docker.yml) builds and publishes the
 [Dockerfile](dev-image/Dockerfile) when manually triggered or on pushes to `catena2`. The build stage
 uses Rust and the pinned Lean toolchain to compile the full Catena CLI. The
-execution stage contains that binary, CUDA with a host C++ compiler, SSH and
-rsync. It checks that the binary runs without the build stage's toolchains.
+execution stage contains that binary, CUDA with a host C++ compiler, SSH, rsync,
+Python, uv, and the installed model runner with locked execution dependencies.
+It checks that the CLI and runner start without the build stage's toolchains.
 
 Check shell syntax locally:
 
 ```sh
 bash -n scripts/runpod.sh runpod/dev-image/entrypoint.sh
 ```
+
+## Model artifacts
+
+The repository orchestration in `scripts/models.sh` builds verified modules,
+selects the backend, transfers artifacts, and invokes the installed runner.
+The [model runner](../models/usage.md) accepts existing modules, prepares checkpoints
+on the selected pod, then tokenizes, executes, and decodes there. The image includes the
+runner and adapters from `apps/model-runner`, installed with `uv sync --locked`.
+Deployment uploads the generated module, manifest, and build metadata.
+Generation resolves the named deployment on the pod and uploads no files. Runner/adapter
+changes require a new image; no Python worker is uploaded per run.
+
+For model weights, use the same interface:
+
+```sh
+./scripts/models.sh weights upload qwen3 --backend runpod --prepared /local/bundle
+```
+
+Internally, `push-file` uploads explicit regular files, skips matching SHA-256
+content, verifies temporary transfers, and publishes them by rename. The bundle
+manifest is published last. No directories or repository source trees are
+implicitly synchronized.

@@ -194,6 +194,8 @@ mod tests {
 pub enum RuntimeCommand {
     /// Compile a trusted module and run it on a GPU
     Run(RuntimeRunArgs),
+    /// Keep a module and device buffers alive across JSON-line requests
+    Session(RuntimeSessionArgs),
 }
 
 #[derive(Debug, Args)]
@@ -225,4 +227,19 @@ pub struct RuntimeRunArgs {
     pub no_cache: bool,
     #[command(flatten)]
     pub output: OutputArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct RuntimeSessionArgs {
+    pub input: PathBuf,
+    #[arg(long, default_value_t = 0)]
+    pub device: u32,
+    #[arg(long)]
+    pub compiler: Option<PathBuf>,
+    #[arg(long)]
+    pub gpu_library: Option<PathBuf>,
+    #[arg(long, conflicts_with = "no_cache")]
+    pub cache_dir: Option<PathBuf>,
+    #[arg(long)]
+    pub no_cache: bool,
 }

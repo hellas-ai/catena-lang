@@ -1,0 +1,16 @@
+{
+  "checkpoint": "Qwen/Qwen3-0.6B",
+  "module": "Qwen3",
+  "program": "CatenaLean.Models.Qwen3.program",
+  "certificate": "CatenaLean.Models.Qwen3.certificate",
+  "adapter": "qwen3",
+  "layout_version": 1,
+  "weight_bytes": 2384199680,
+  "workspace_words_per_token": 15360,
+  "vocabulary_size": 151936,
+  "max_positions": 40960,
+  "operations": [
+    "forward",
+    "generate"
+  ]
+}

@@ -20,6 +20,15 @@
 !runpod/dev-image/
 !runpod/dev-image/entrypoint.sh
 !runpod/dev-image/sshd_config
+!apps/
+!apps/model-runner/
+!apps/model-runner/pyproject.toml
+!apps/model-runner/uv.lock
+!apps/model-runner/src/
+!apps/model-runner/src/**/
+!apps/model-runner/src/**/*.py
+**/.venv
+**/__pycache__
 **/.git
 **/.lake
 **/target

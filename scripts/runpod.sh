@@ -13,6 +13,7 @@ Usage: scripts/runpod.sh <command>
   exec -- <command> [args...]  Run a command in the remote workspace
   shell                       Open an interactive Bash session
   push <local> <remote-path>   Upload a module directory or input JSON file
+  push-file <local> <remote>   Upload one explicit file, verify checksum, reuse matching file
   pull <remote-path> <local>   Download results (remote path relative to workspace)
   stop                        Stop the pod, preserving its volume
   delete --yes                Delete the pod and its volume, clearing local selection
@@ -55,7 +56,7 @@ elif [[ -n "${RUNPOD_ENV_FILE:-}" ]]; then
 fi
 # The token is used only inside api(), not inherited by SSH/rsync subprocesses.
 export -n RUNPOD_API_KEY RUNPOD_REGISTRY_AUTH_ID
-for tool in git curl jq rsync ssh flock stat; do
+for tool in git curl jq rsync ssh flock stat sha256sum; do
   command -v "$tool" >/dev/null || fail "required tool missing: $tool"
 done
 state=$(git rev-parse --git-path runpod)
@@ -281,6 +282,23 @@ case "$command" in
     connect
     remote "mkdir -p $(quote "$workspace")"
     remote -t "cd $(quote "$workspace") && exec bash -i"
+    ;;
+  push-file)
+    [[ $# == 2 ]] || fail 'usage: runpod push-file <local-file> <remote-path>'
+    no_symlinks "$1"
+    [[ -f "$1" ]] || fail 'push-file requires a regular file'
+    relative_path "$2"
+    checksum=$(sha256sum -- "$1")
+    checksum=${checksum%% *}
+    connect
+    remote "mkdir -p $(quote "$workspace/$(dirname "$2")")"
+    if remote "test -f $(quote "$workspace/$2") && test \"\$(sha256sum -- $(quote "$workspace/$2") | cut -d ' ' -f1)\" = $(quote "$checksum")"; then
+      echo "Cached: $2"
+    else
+      temporary="$workspace/$2.partial"
+      rsync -pt -s --partial -e "$(transport)" -- "$1" "root@$host:$temporary"
+      remote "test \"\$(sha256sum -- $(quote "$temporary") | cut -d ' ' -f1)\" = $(quote "$checksum") && mv -- $(quote "$temporary") $(quote "$workspace/$2")"
+    fi
     ;;
   push|pull)
     [[ $# == 2 ]] || fail "usage: runpod $command <source> <destination>"

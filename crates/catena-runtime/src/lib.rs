@@ -144,16 +144,43 @@ impl Mem {
             .copy(a.descriptor.data, bytes.as_ptr().cast(), bytes.len(), true)
     }
 
-    pub fn download(&self) -> Result<Vec<u8>> {
-        let mut bytes = vec![0; self.byte_length()];
-        let a = &self.0;
-        a.context.gpu.copy(
-            bytes.as_mut_ptr().cast(),
-            a.descriptor.data,
-            bytes.len(),
-            false,
-        )?;
+    /// Transfer a bounded slice without downloading unrelated model buffers.
+    pub fn download_range(&self, offset: usize, length: usize) -> Result<Vec<u8>> {
+        self.check_range(offset, length)?;
+        let mut bytes = vec![0; length];
+        if length != 0 {
+            let a = &self.0;
+            // Device addresses are opaque to the host; bounds are checked above.
+            let source = a.descriptor.data.cast::<u8>().wrapping_add(offset);
+            a.context
+                .gpu
+                .copy(bytes.as_mut_ptr().cast(), source.cast(), length, false)?;
+        }
         Ok(bytes)
+    }
+
+    pub fn upload_range(&mut self, offset: usize, bytes: &[u8]) -> Result<()> {
+        self.check_range(offset, bytes.len())?;
+        if !bytes.is_empty() {
+            let a = &self.0;
+            // Device addresses are opaque to the host; bounds are checked above.
+            let destination = a.descriptor.data.cast::<u8>().wrapping_add(offset);
+            a.context
+                .gpu
+                .copy(destination.cast(), bytes.as_ptr().cast(), bytes.len(), true)?;
+        }
+        Ok(())
+    }
+
+    fn check_range(&self, offset: usize, length: usize) -> Result<()> {
+        if offset > self.byte_length() || length > self.byte_length() - offset {
+            return Err(Error::Memory("transfer range exceeds allocation".into()));
+        }
+        Ok(())
+    }
+
+    pub fn download(&self) -> Result<Vec<u8>> {
+        self.download_range(0, self.byte_length())
     }
 }
 

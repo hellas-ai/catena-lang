@@ -14,5 +14,8 @@ pub fn run(command: Command) -> catena_core::Result<()> {
         Command::Runtime {
             command: RuntimeCommand::Run(args),
         } => handlers::runtime::run(args),
+        Command::Runtime {
+            command: RuntimeCommand::Session(args),
+        } => handlers::session::run(args),
     }
 }

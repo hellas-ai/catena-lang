@@ -140,3 +140,63 @@ fn native_cli_reports_compiler_failure_without_publishing() {
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("Compile"));
 }
+
+#[test]
+fn persistent_session_reuses_binary_buffers_across_calls() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = support::gpu_library(dir.path(), Dialect::Cuda);
+    let compiler = dir.path().join("compiler");
+    // The test wrapper links the fake GPU runtime; no GPU or CUDA toolkit needed.
+    fs::write(&compiler, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then exec g++ --version; fi\nfor arg do\n case \"$arg\" in *.cu) source=\"$arg\";; esac\n last=\"$arg\"\ndone\nexec g++ -std=c++17 -shared -fPIC -x c++ \"$source\" -x none '{}' -o \"$last\"\n", gpu.display())).unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o700)).unwrap();
+    let module = dir.path().join("module.json");
+    fs::write(
+        &module,
+        serde_json::to_vec(&support::module(Dialect::Cuda)).unwrap(),
+    )
+    .unwrap();
+    let input = dir.path().join("weights.bin");
+    let output = dir.path().join("slice.bin");
+    fs::write(&input, [1, 2, 3, 4]).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_catena"))
+        .args(["runtime", "session", "--no-cache"])
+        .arg(&module)
+        .arg("--gpu-library")
+        .arg(&gpu)
+        .arg("--compiler")
+        .arg(&compiler)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for request in [
+        json!({"op":"upload","id":"weights","file":input}),
+        json!({"op":"call","entry":"allocate_with_input","inputs":[{"mem":"weights"},{"u64":1}],"outputs":["weights",null]}),
+        json!({"op":"call","entry":"allocate_with_input","inputs":[{"mem":"weights"},{"u64":1}],"outputs":["weights",null]}),
+        json!({"op":"download","id":"weights","file":output,"offset":1,"length":2}),
+    ] {
+        writeln!(stdin, "{request}").unwrap();
+    }
+    drop(stdin);
+    let result = child.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let replies = String::from_utf8(result.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(replies.len(), 5);
+    assert_eq!(replies[0]["ready"], true);
+    for reply in &replies[1..] {
+        assert_eq!(reply["ok"], true);
+    }
+    assert_eq!(fs::read(output).unwrap(), [2, 3]);
+}

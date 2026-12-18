@@ -558,3 +558,20 @@ fn scalar_modules_need_no_support_exports() {
         Value::U64(42)
     ));
 }
+
+#[test]
+fn partial_transfers_preserve_other_bytes_and_reject_overflow() {
+    let fixture = Fixture::new(Dialect::Cuda);
+    let runtime = fixture.runtime();
+    let mut memory = runtime.upload(&[1, 2, 3, 4, 5]).unwrap();
+    memory.upload_range(1, &[9, 8]).unwrap();
+    assert_eq!(memory.download_range(1, 3).unwrap(), [9, 8, 4]);
+    assert_eq!(memory.download().unwrap(), [1, 9, 8, 4, 5]);
+    assert!(memory.download_range(4, 2).is_err());
+    assert!(memory.download_range(usize::MAX, 1).is_err());
+    assert!(memory.upload_range(5, &[0]).is_err());
+    assert!(memory.download_range(5, 0).unwrap().is_empty());
+    let mut empty = runtime.allocate(0).unwrap();
+    empty.upload_range(0, &[]).unwrap();
+    assert!(empty.download().unwrap().is_empty());
+}

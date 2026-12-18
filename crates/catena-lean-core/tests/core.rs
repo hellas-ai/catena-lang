@@ -1,8 +1,9 @@
 //! Exercise the real compiled Lean core, including the C ownership boundary.
 use catena_core::{
-    Address, Configuration, CoreBackend, Heap, Machine, Mem, MemorySpace, Program, ProgramUse,
-    StepOutcome, StepStatus, Value as Input,
+    Address, Configuration, CoreBackend, ExecutionOutcome, ExecutionStatus, Heap, Machine, Mem,
+    MemorySpace, Program, ProgramUse, Value as Input,
 };
+use catena_core::{OutputData, OutputValue};
 use catena_lean_core::LeanCore;
 fn core() -> &'static LeanCore {
     static CORE: std::sync::OnceLock<LeanCore> = std::sync::OnceLock::new();
@@ -30,13 +31,18 @@ fn load(core: &LeanCore, ast: &Value, name: &str) -> catena_core::Result<Program
     )?)
 }
 fn program(body: Value) -> Box<dyn Machine> {
-    let p = load(core(), &json!({"parameters":[],"body":body}), "test").unwrap();
+    let p = load(
+        core(),
+        &json!({"parameters":[],"outputs":[{"kind":"u64"}],"body":body}),
+        "test",
+    )
+    .unwrap();
     core().machine(ProgramUse::AllowUnverified(&p)).unwrap()
 }
-fn finish(p: &dyn Machine, mut c: Configuration) -> StepOutcome {
+fn finish(p: &dyn Machine, mut c: Configuration) -> ExecutionOutcome {
     for _ in 0..200 {
         let next = p.step(&c).unwrap();
-        if next.status != StepStatus::Advanced {
+        if next.steps == 0 {
             return next;
         }
         assert!(p.check_transition(&c, &next.configuration).unwrap());
@@ -58,15 +64,21 @@ fn one_step_snapshots_and_program_binding() {
     let restored = p.restore(&bytes).unwrap();
     assert_eq!(initial.export().unwrap(), restored.export().unwrap());
     let first = p.step(&initial).unwrap();
-    assert_eq!(first.status, StepStatus::Advanced);
+    assert_eq!(first.steps, 1);
     assert_eq!(
         initial.export().unwrap(),
         bytes,
         "step must preserve its input"
     );
     let end = finish(p.as_ref(), first.configuration);
-    assert_eq!(end.status, StepStatus::Halted);
-    assert_eq!(end.result, Some(vec![Input::U64(1)]));
+    assert_eq!(
+        end.configuration.execution_status().unwrap(),
+        ExecutionStatus::Halted
+    );
+    assert_eq!(
+        end.configuration.returned_output().unwrap(),
+        Some(OutputData(vec![OutputValue::Scalar(Input::U64(1))]))
+    );
     let other = program(tag("ret", json!([])));
     assert!(other.restore(&bytes).is_err());
     assert!(other.step(&restored).is_err());
@@ -75,10 +87,23 @@ fn one_step_snapshots_and_program_binding() {
 fn faults_blocking_and_bad_inputs_are_distinct() {
     let p = program(tag("assign", json!(["x", tag("div", json!([u(1), u(0)]))])));
     let c = p.initialize(&[], &Heap::new()).unwrap();
-    assert_eq!(finish(p.as_ref(), c).status, StepStatus::Faulted);
+    assert_eq!(
+        finish(p.as_ref(), c)
+            .configuration
+            .execution_status()
+            .unwrap(),
+        ExecutionStatus::Faulted
+    );
     let p = program(tag("barrier", json!("7")));
     let c = p.initialize(&[], &Heap::new()).unwrap();
-    assert_eq!(p.step(&c).unwrap().status, StepStatus::Blocked);
+    assert_eq!(
+        p.step(&c)
+            .unwrap()
+            .configuration
+            .execution_status()
+            .unwrap(),
+        ExecutionStatus::Blocked
+    );
     assert!(p.initialize(&[Input::U64(0)], &Heap::new()).is_err());
     assert!(p.restore(b"{}").is_err());
 }
@@ -105,8 +130,14 @@ fn launches_release_barriers_and_restore_host_state() {
     ]));
     let c = p.initialize(&[], &Heap::new()).unwrap();
     let end = finish(p.as_ref(), c);
-    assert_eq!(end.status, StepStatus::Halted);
-    assert_eq!(end.result, Some(vec![Input::U64(9)]));
+    assert_eq!(
+        end.configuration.execution_status().unwrap(),
+        ExecutionStatus::Halted
+    );
+    assert_eq!(
+        end.configuration.returned_output().unwrap(),
+        Some(OutputData(vec![OutputValue::Scalar(Input::U64(9))]))
+    );
     let p = program(seq(vec![
         tag("call", json!([["g"], "grid.make", [u(1), u(2)]])),
         tag(
@@ -129,7 +160,13 @@ fn launches_release_barriers_and_restore_host_state() {
         ),
     ]));
     let c = p.initialize(&[], &Heap::new()).unwrap();
-    assert_eq!(finish(p.as_ref(), c).status, StepStatus::Blocked);
+    assert_eq!(
+        finish(p.as_ref(), c)
+            .configuration
+            .execution_status()
+            .unwrap(),
+        ExecutionStatus::Blocked
+    );
 }
 #[test]
 fn heap_ownership_shared_allocation_and_byte_access() {
@@ -184,7 +221,13 @@ fn wire_validation_and_runtime_ownership_across_callers() {
                 for _ in 0..20 {
                     let p = program(tag("ret", json!([u(7)])));
                     let c = p.initialize(&[], &Heap::new()).unwrap();
-                    assert_eq!(finish(p.as_ref(), c).status, StepStatus::Halted);
+                    assert_eq!(
+                        finish(p.as_ref(), c)
+                            .configuration
+                            .execution_status()
+                            .unwrap(),
+                        ExecutionStatus::Halted
+                    );
                 }
             })
         })
@@ -200,17 +243,21 @@ fn external_fault_has_an_explicit_call_frame_transition() {
     let initial = p.initialize(&[], &Heap::new()).unwrap();
     let invoke = p.step(&initial).unwrap();
     let failed = p.step(&invoke.configuration).unwrap();
-    assert_eq!(failed.status, StepStatus::Advanced);
+    assert_eq!(failed.steps, 1);
     let state: Value = serde_json::from_slice(&failed.configuration.export().unwrap()).unwrap();
     assert_eq!(
         state["machine"]["configuration"]["control"]["kind"],
         "callFault"
     );
     let abort = p.step(&failed.configuration).unwrap();
-    assert_eq!(abort.status, StepStatus::Advanced);
+    assert_eq!(abort.steps, 1);
     assert_eq!(
-        p.step(&abort.configuration).unwrap().status,
-        StepStatus::Faulted
+        p.step(&abort.configuration)
+            .unwrap()
+            .configuration
+            .execution_status()
+            .unwrap(),
+        ExecutionStatus::Faulted
     );
     assert!(p.restore(&[0xff]).is_err());
 }
@@ -252,17 +299,27 @@ fn residual_steps_and_semantics_version_are_bound() {
     let continued = p.step(&assigned.configuration).unwrap();
     let returned = p.step(&continued.configuration).unwrap();
     assert_eq!(
-        p.step(&returned.configuration).unwrap().status,
-        StepStatus::Halted
+        p.step(&returned.configuration)
+            .unwrap()
+            .configuration
+            .execution_status()
+            .unwrap(),
+        ExecutionStatus::Halted
     );
-    assert_eq!(returned.result, Some(vec![Input::U64(7)]));
+    assert_eq!(
+        returned.configuration.returned_output().unwrap(),
+        Some(OutputData(vec![OutputValue::Scalar(Input::U64(7))]))
+    );
 
     let p = program(json!({"kind":"skip"}));
     let initial = p.initialize(&[], &Heap::new()).unwrap();
     let completed = p.step(&initial).unwrap();
-    assert_eq!(completed.status, StepStatus::Advanced);
+    assert_eq!(completed.steps, 1);
     let terminal = p.step(&completed.configuration).unwrap();
-    assert_eq!(terminal.status, StepStatus::Halted);
+    assert_eq!(
+        terminal.configuration.execution_status().unwrap(),
+        ExecutionStatus::Halted
+    );
     assert_eq!(
         terminal.configuration.export().unwrap(),
         completed.configuration.export().unwrap()
@@ -276,6 +333,7 @@ fn memory_descriptor_is_a_local_value_with_an_extent() {
         &core,
         &json!({
             "parameters":[{"name":"m","value_type":{"kind":"mem"}}],
+            "outputs":[{"kind":"mem"},{"kind":"u64"}],
             "body":tag("ret", json!([v("m"), tag("memSize", v("m"))]))
         }),
         "descriptor",
@@ -290,7 +348,18 @@ fn memory_descriptor_is_a_local_value_with_an_extent() {
         .initialize(&[descriptor.clone()], &Heap::new())
         .unwrap();
     let end = finish(machine.as_ref(), initial);
-    assert_eq!(end.result, Some(vec![descriptor, Input::U64(0)]));
+    let snapshot: Value = serde_json::from_slice(&end.configuration.export().unwrap()).unwrap();
+    assert_eq!(
+        snapshot["machine"]["configuration"]["control"]["args"][0],
+        serde_json::to_value(&descriptor).unwrap()
+    );
+    assert_eq!(
+        end.configuration.returned_output().unwrap(),
+        Some(OutputData(vec![
+            OutputValue::Buffer(vec![]),
+            OutputValue::Scalar(Input::U64(0))
+        ]))
+    );
     assert!(serde_json::from_value::<Input>(json!({"kind":"mem","args":"allocation"})).is_err());
     assert!(
         load(

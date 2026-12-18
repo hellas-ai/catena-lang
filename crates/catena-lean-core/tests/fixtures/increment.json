@@ -4,6 +4,7 @@
   "status": "decoded_program",
   "declaration": "example",
   "ast": {
+    "outputs": [{"kind": "u64"}],
     "parameters": [{"name": "x", "value_type": {"kind": "u64"}}],
     "body": {
       "kind": "seq",

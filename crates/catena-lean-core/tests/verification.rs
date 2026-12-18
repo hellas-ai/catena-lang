@@ -81,6 +81,14 @@ fn lifetime_certificate_is_bound_to_the_generated_program() {
             certificate_name: "MemoryLifecycle.certificate",
         })
         .unwrap();
+    assert_eq!(
+        verified.receipt()["certificate_policy"],
+        "lifetime_derivation_v1"
+    );
+    assert_eq!(
+        verified.receipt()["certificate_type"],
+        "CatenaLean.Lifetime.Certificate"
+    );
     for dialect in ["cuda", "hip"] {
         let generated = core
             .codegen(catena_core::ProgramUse::Verified(&verified), dialect)
@@ -195,8 +203,13 @@ fn kernel_proofs_and_catena_admissibility_are_both_required() {
     let machine = backend.machine(ProgramUse::Verified(&verified)).unwrap();
     let state = machine.initialize(&[], &catena_core::Heap::new()).unwrap();
     assert_eq!(
-        machine.advance(&state, 10).unwrap().status,
-        catena_core::StepStatus::Halted
+        machine
+            .advance(&state, 10)
+            .unwrap()
+            .configuration
+            .execution_status()
+            .unwrap(),
+        catena_core::ExecutionStatus::Halted
     );
     assert!(
         backend

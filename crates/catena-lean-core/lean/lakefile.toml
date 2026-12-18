@@ -10,5 +10,5 @@ text = true
 [[lean_lib]]
 name = "CatenaLean"
 extraDepTargets = ["nativeSupport"]
-roots = ["CatenaLean", "CatenaLean.Api.FFI", "CatenaLean.Validation", "CatenaLean.Validation.Execution"]
+roots = ["CatenaLean", "CatenaLean.Api.FFI", "CatenaLean.Validation", "CatenaLean.Tests.Execution"]
 

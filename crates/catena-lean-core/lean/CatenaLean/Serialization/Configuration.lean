@@ -25,7 +25,9 @@ def effectiveMemories (xs : Memories) : Memories :=
   match xs with
   | [] => []
   | x :: rest => x :: (effectiveMemories rest).filter (·.1 != x.1)
-def storeJson (s : Store) : Json := obj (s.map fun (k,v) => (k,valueJson v))
+-- Execution reads the first binding; Json.mkObj keeps the last insertion.
+-- Reverse before constructing the object so shadowed entries cannot override it.
+def storeJson (s : Store) : Json := obj (s.reverse.map fun (k,v) => (k,valueJson v))
 def readStore (j : Json) : Decode Store := do
   (← j.getObj?).toList.mapM fun (k,v) => do return (k, ← readValue v)
 def localJson (l : Local) := obj [
@@ -89,9 +91,11 @@ partial def readControl (n : Nat) (j : Json) : Decode Control := do
   | "returned" => return .returned (← readValues a)
   | "abort" => return .abort
   | _ => throw "unknown control state"
-def snapshot (c : Configuration) := obj [("control", controlJson c.control), ("heap", obj (c.heap.map fun (a,v) => ((addressJson a).compress,toJson (toString v.toNat))))]
+def snapshot (c : Configuration) := obj [("control", controlJson c.control), ("heap", obj (c.heap.reverse.map fun (a,v) => ((addressJson a).compress,toJson (toString v.toNat))))]
 def restore (j : Json) : Decode Configuration := do
   fields j ["control", "heap"]
-  return ⟨← readControl 256 (← field j "control"), ← ((← (← field j "heap").getObj?).toList.mapM fun (k,v) => do
-    return (← readAddress (← Json.parse k), ← bits 8 v))⟩
+  let heap ← (← (← field j "heap").getObj?).toList.mapM fun (k,v) => do
+    return (← readAddress (← Json.parse k), ← bits 8 v)
+  unless (heap.map Prod.fst).Nodup do throw "duplicate heap address"
+  return ⟨← readControl 256 (← field j "control"), heap⟩
 end CatenaLean.Serialization.Configuration

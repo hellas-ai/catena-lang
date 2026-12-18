@@ -1,23 +1,23 @@
 //! Backend-owned programs and explicit certificate admission choices.
-use crate::Result;
+use crate::{OutputData, Result};
 use std::{any::Any, fmt, sync::Arc};
 
-/// Implementation contract for a program. Implementing this is not proof admission.
+/// Backend representation; carries no certificate admission guarantee.
 pub trait ProgramData: Any + Send + Sync {
     fn name(&self) -> &str;
     fn as_any(&self) -> &dyn Any;
     fn export(&self) -> Result<Vec<u8>>;
+    fn validate_output_shape(&self, output: &OutputData) -> Result<()>;
 }
-/// Immutable, backend-owned program without a certificate admission guarantee.
-/// Clone shares ownership, not syntax copies.
+/// Immutable program with shared ownership and no certificate admission guarantee.
 #[derive(Clone)]
 pub struct Program(Arc<dyn ProgramData>);
 impl Program {
-    /// For backend adapters; applications normally use CoreBackend::load_program.
+    /// Backend constructor; applications use `CoreBackend::load_program`.
     pub fn new(value: impl ProgramData) -> Self {
         Self(Arc::new(value))
     }
-    /// Backend adapter access. A different implementation is rejected safely.
+    /// Access the backend representation, rejecting a type mismatch.
     pub fn backend<T: ProgramData>(&self) -> Result<&T> {
         self.0
             .as_any()
@@ -31,22 +31,25 @@ impl Program {
     pub fn export(&self) -> Result<Vec<u8>> {
         self.0.export()
     }
+    /// Check the output's ABI shape, not its execution correctness.
+    pub fn validate_output_shape(&self, output: &OutputData) -> Result<()> {
+        self.0.validate_output_shape(output)
+    }
 }
 impl fmt::Debug for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Program { .. }")
     }
 }
-/// A program and the receipt of its certificate admission by a trusted backend.
-/// Exporting the program does not persist this status; loading it yields `Program`.
+/// A certificate-admitted program and its receipt. Exporting loses admission status.
 #[derive(Clone, Debug)]
 pub struct VerifiedProgram {
     program: Program,
     receipt: serde_json::Value,
 }
 impl VerifiedProgram {
-    /// Trusted backend implementation boundary. Call only after checking the
-    /// certificate for this exact program. A saved receipt is not evidence.
+    /// Backend only: requires checking this exact program's certificate.
+    /// A saved receipt alone is insufficient.
     pub fn from_backend_verification(program: Program, receipt: serde_json::Value) -> Self {
         Self { program, receipt }
     }
@@ -58,8 +61,7 @@ impl VerifiedProgram {
     }
 }
 
-/// Mandatory choice at execution and code-generation boundaries.
-/// There is deliberately no default or implicit conversion from `Program`.
+/// Explicit certificate policy for execution and code generation; no default.
 ///
 /// ```compile_fail
 /// use catena_core::{CoreBackend, Program};
@@ -79,7 +81,7 @@ pub enum ProgramUse<'a> {
     AllowUnverified(&'a Program),
 }
 impl<'a> ProgramUse<'a> {
-    /// Backend adapter access after the caller has made the certification choice.
+    /// The program selected by the caller's certificate policy.
     pub fn program(self) -> &'a Program {
         match self {
             Self::Verified(p) => p.program(),

@@ -1,12 +1,20 @@
 //! Backend-owned objects, full execution, and local snapshot inspection.
 use catena_core::ProgramUse;
-use catena_core::{CoreBackend, Heap, Node, Program, ProgramData, StepStatus, Structure, Value};
+use catena_core::{
+    CoreBackend, ExecutionStatus, Heap, Node, Program, ProgramData, Structure, Value,
+};
+use catena_core::{OutputData, OutputValue};
 use catena_lean_core::LeanCore;
 use serde_json::{Value as JsonValue, json};
 
 fn content(parameters: JsonValue, body: JsonValue) -> Vec<u8> {
     serde_json::to_vec(&json!({"schema_version":1,"semantics_version":"catena-canonical-v1",
         "status":"decoded_program","declaration":"opaque","ast":{"parameters":parameters,"body":body}})).unwrap()
+}
+fn content_with_outputs(parameters: JsonValue, body: JsonValue, outputs: JsonValue) -> Vec<u8> {
+    let mut program: JsonValue = serde_json::from_slice(&content(parameters, body)).unwrap();
+    program["ast"]["outputs"] = outputs;
+    serde_json::to_vec(&program).unwrap()
 }
 fn materialize(s: &Structure) -> JsonValue {
     match s.node().unwrap() {
@@ -32,9 +40,10 @@ fn full_execution_preserves_public_abi_values() {
         ("f32", "", Value::F32(0x7fc00001)),
     ];
     for (kind, _bits, value) in cases {
-        let bytes = content(
+        let bytes = content_with_outputs(
             json!([{"name":"x","value_type":{"kind":kind}}]),
             json!({"kind":"ret","args":[{"kind":"var","args":"x"}]}),
+            json!([{"kind":kind}]),
         );
         let p = core.load_test_program(&bytes).unwrap();
         let c = core
@@ -49,14 +58,20 @@ fn full_execution_preserves_public_abi_values() {
             .step(&c)
             .unwrap();
         assert_eq!(c.export().unwrap(), original);
-        assert_eq!(next.status, StepStatus::Advanced);
-        assert_eq!(next.result, Some(vec![value]));
+        assert_eq!(next.steps, 1);
+        assert_eq!(
+            next.configuration.returned_output().unwrap(),
+            Some(OutputData(vec![OutputValue::Scalar(value)]))
+        );
         let observed = core
             .machine(ProgramUse::AllowUnverified(&p))
             .unwrap()
             .step(&next.configuration)
             .unwrap();
-        assert_eq!(observed.status, StepStatus::Halted);
+        assert_eq!(
+            observed.configuration.execution_status().unwrap(),
+            ExecutionStatus::Halted
+        );
         assert_eq!(observed.steps, 0);
         assert_eq!(
             observed.configuration.export().unwrap(),
@@ -64,7 +79,7 @@ fn full_execution_preserves_public_abi_values() {
         );
         // The structural view and exported snapshot describe the same state.
         assert_eq!(
-            materialize(&next.configuration.structure().unwrap()),
+            materialize(&next.configuration.canonical_structure().unwrap()),
             serde_json::from_slice::<JsonValue>(&next.configuration.export().unwrap()).unwrap()
         );
     }
@@ -158,11 +173,17 @@ fn batched_execution_matches_repeated_steps_and_views_keep_values_alive() {
             .configuration;
     }
     assert_eq!(c.export().unwrap(), batch.configuration.export().unwrap());
-    assert_eq!(batch.status, StepStatus::Halted);
+    assert_eq!(
+        batch.configuration.execution_status().unwrap(),
+        ExecutionStatus::Halted
+    );
     assert_eq!(batch.steps, 4);
-    assert_eq!(batch.result, Some(vec![Value::U64(11)]));
+    assert_eq!(
+        batch.configuration.returned_output().unwrap(),
+        Some(OutputData(vec![OutputValue::Scalar(Value::U64(11))]))
+    );
     let exported: JsonValue = serde_json::from_slice(&c.export().unwrap()).unwrap();
-    let view = c.structure().unwrap();
+    let view = c.canonical_structure().unwrap();
     drop(c);
     drop(batch);
     drop(p);
@@ -192,6 +213,9 @@ fn foreign_backend_objects_fail_safely_and_program_clones_share_ownership() {
         fn export(&self) -> catena_core::Result<Vec<u8>> {
             Ok(b"{}".to_vec())
         }
+        fn validate_output_shape(&self, _: &catena_core::OutputData) -> catena_core::Result<()> {
+            Err("foreign program has no ABI".into())
+        }
     }
     let core = LeanCore::bundled().unwrap();
     assert!(
@@ -220,8 +244,8 @@ fn foreign_backend_objects_fail_safely_and_program_clones_share_ownership() {
             .unwrap()
             .step(&restored)
             .unwrap()
-            .status,
-        StepStatus::Advanced
+            .steps,
+        1
     );
 }
 
@@ -343,20 +367,24 @@ fn internal_types_are_not_abi_arguments() {
 fn byte_and_bf16_values_are_available_to_reference_execution() {
     let core = LeanCore::bundled().unwrap();
     let p = core
-        .load_test_program(&content(
+        .load_test_program(&content_with_outputs(
             json!([]),
             json!({"kind":"ret","args":[
                 {"kind":"lit","args":{"kind":"u8","args":"255"}},
                 {"kind":"lit","args":{"kind":"bf16","args":"32705"}}
             ]}),
+            json!([{"kind":"u8"},{"kind":"bf16"}]),
         ))
         .unwrap();
     let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
     let initial = machine.initialize(&[], &Heap::new()).unwrap();
     let result = machine.step(&initial).unwrap();
     assert_eq!(
-        result.result,
-        Some(vec![Value::U8(255), Value::Bf16(0x7fc1)])
+        result.configuration.returned_output().unwrap(),
+        Some(OutputData(vec![
+            OutputValue::Scalar(Value::U8(255)),
+            OutputValue::Scalar(Value::Bf16(0x7fc1))
+        ]))
     );
 }
 
@@ -408,15 +436,258 @@ fn configurations_are_bound_to_the_output_signature() {
 #[test]
 fn byte_and_bf16_abi_arguments_initialize_and_return() {
     let core = LeanCore::bundled().unwrap();
-    let p = core.load_test_program(&content(
+    let p = core.load_test_program(&content_with_outputs(
         json!([{"name":"byte","value_type":{"kind":"u8"}}, {"name":"bf","value_type":{"kind":"bf16"}}]),
         json!({"kind":"ret","args":[{"kind":"var","args":"byte"},{"kind":"var","args":"bf"}]}),
+        json!([{"kind":"u8"},{"kind":"bf16"}]),
     )).unwrap();
     let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
     let values = [Value::U8(255), Value::Bf16(0x7fc1)];
     let initial = machine.initialize(&values, &Heap::new()).unwrap();
     assert_eq!(
-        machine.step(&initial).unwrap().result,
-        Some(values.to_vec())
+        machine
+            .step(&initial)
+            .unwrap()
+            .configuration
+            .returned_output()
+            .unwrap(),
+        Some(OutputData(
+            values.into_iter().map(OutputValue::Scalar).collect()
+        ))
     );
+}
+
+#[test]
+fn configuration_inspection_and_program_output_validation() {
+    use catena_core::{Address, ExecutionStatus, Mem, MemorySpace, OutputData, OutputValue};
+    let core = LeanCore::bundled().unwrap();
+    let mut bytes: JsonValue = serde_json::from_slice(&content(
+        json!([{"name":"z","value_type":{"kind":"mem"}}, {"name":"a","value_type":{"kind":"f32"}}]),
+        json!({"kind":"ret","args":[{"kind":"var","args":"a"},{"kind":"var","args":"z"}]}),
+    ))
+    .unwrap();
+    bytes["ast"]["outputs"] = json!([{"kind":"f32"},{"kind":"mem"}]);
+    let program = core
+        .load_test_program(&serde_json::to_vec(&bytes).unwrap())
+        .unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&program)).unwrap();
+    let values = [
+        Value::Mem(Mem {
+            memory: "allocation".into(),
+            byte_length: 2.into(),
+        }),
+        Value::F32(0x7fc00001),
+    ];
+    let heap: Heap = [9, 255]
+        .into_iter()
+        .enumerate()
+        .map(|(i, b)| {
+            (
+                Address {
+                    space: MemorySpace::Global,
+                    memory: "allocation".into(),
+                    index: i as u64,
+                    block: 0.into(),
+                },
+                b,
+            )
+        })
+        .collect();
+    let state = machine.initialize(&values, &heap).unwrap();
+    assert_eq!(state.execution_status().unwrap(), ExecutionStatus::Running);
+    let restored = machine.restore(&state.export().unwrap()).unwrap();
+    assert_eq!(
+        materialize(&state.canonical_structure().unwrap()),
+        materialize(&restored.canonical_structure().unwrap())
+    );
+    assert_eq!(state.returned_output().unwrap(), None);
+    let end = machine.step(&state).unwrap().configuration;
+    assert_eq!(end.execution_status().unwrap(), ExecutionStatus::Halted);
+    let output = OutputData(vec![
+        OutputValue::Scalar(Value::F32(0x7fc00001)),
+        OutputValue::Buffer(vec![9, 255]),
+    ]);
+    assert_eq!(end.returned_output().unwrap(), Some(output.clone()));
+    program.validate_output_shape(&output).unwrap();
+    assert!(program.validate_output_shape(&OutputData(vec![])).is_err());
+    assert!(
+        program
+            .validate_output_shape(&OutputData(vec![
+                OutputValue::Scalar(Value::F32(0)),
+                OutputValue::Scalar(values[0].clone())
+            ]))
+            .is_err()
+    );
+    let mut incomplete = heap;
+    incomplete.pop_first();
+    assert!(machine.initialize(&values, &incomplete).is_err());
+    let canonical = materialize(&end.canonical_structure().unwrap());
+    drop(machine);
+    drop(core);
+    program.validate_output_shape(&output).unwrap();
+    drop(program);
+    assert_eq!(end.execution_status().unwrap(), ExecutionStatus::Halted);
+    assert_eq!(end.returned_output().unwrap(), Some(output));
+    assert_eq!(materialize(&end.canonical_structure().unwrap()), canonical);
+}
+
+#[test]
+fn configuration_inspection_distinguishes_blocked_and_faulted() {
+    use catena_core::ExecutionStatus;
+    let core = LeanCore::bundled().unwrap();
+    let p = core
+        .load_test_program(&content(json!([]), json!({"kind":"skip"})))
+        .unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+    let state = machine.initialize(&[], &Heap::new()).unwrap();
+    let mut snapshot: JsonValue = serde_json::from_slice(&state.export().unwrap()).unwrap();
+    snapshot["machine"]["configuration"]["control"] = json!({"kind":"abort"});
+    let fault = machine
+        .restore(&serde_json::to_vec(&snapshot).unwrap())
+        .unwrap();
+    assert_eq!(fault.execution_status().unwrap(), ExecutionStatus::Faulted);
+    assert_eq!(fault.returned_output().unwrap(), None);
+    let mut snapshot: JsonValue = serde_json::from_slice(&state.export().unwrap()).unwrap();
+    snapshot["machine"]["configuration"]["control"]["args"][0] =
+        json!({"kind":"barrier","args":"0"});
+    let blocked = machine
+        .restore(&serde_json::to_vec(&snapshot).unwrap())
+        .unwrap();
+    assert_eq!(
+        blocked.execution_status().unwrap(),
+        ExecutionStatus::Blocked
+    );
+    assert_eq!(blocked.returned_output().unwrap(), None);
+}
+
+#[test]
+fn returned_output_distinguishes_no_return_empty_return_and_invalid_return() {
+    use catena_core::{ExecutionStatus, OutputData};
+    let core = LeanCore::bundled().unwrap();
+    for (body, outputs, expected) in [
+        (json!({"kind":"skip"}), json!([]), Ok(None)),
+        (
+            json!({"kind":"ret","args":[]}),
+            json!([]),
+            Ok(Some(OutputData(vec![]))),
+        ),
+        (
+            json!({"kind":"ret","args":[]}),
+            json!([{"kind":"u64"}]),
+            Err(()),
+        ),
+    ] {
+        let mut bytes: JsonValue = serde_json::from_slice(&content(json!([]), body)).unwrap();
+        bytes["ast"]["outputs"] = outputs;
+        let program = core
+            .load_test_program(&serde_json::to_vec(&bytes).unwrap())
+            .unwrap();
+        let machine = core.machine(ProgramUse::AllowUnverified(&program)).unwrap();
+        let initial = machine.initialize(&[], &Heap::new()).unwrap();
+        let end = machine.advance(&initial, 10).unwrap().configuration;
+        assert_eq!(end.execution_status().unwrap(), ExecutionStatus::Halted);
+        assert_eq!(end.returned_output().map_err(|_| ()), expected);
+    }
+}
+
+#[test]
+fn restore_rejects_duplicate_logical_heap_addresses() {
+    let core = LeanCore::bundled().unwrap();
+    let p = core
+        .load_test_program(&content(json!([]), json!({"kind":"skip"})))
+        .unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+    let state = machine.initialize(&[], &Heap::new()).unwrap();
+    let mut snapshot: JsonValue = serde_json::from_slice(&state.export().unwrap()).unwrap();
+    // Distinct JSON object keys decode to the same semantic address.
+    let first = r#"{"space":"global","memory":"m","index":"0","block":"0"}"#;
+    let second = r#"{ "space":"global","memory":"m","index":"0","block":"0" }"#;
+    snapshot["machine"]["configuration"]["heap"] = json!({first:"1", second:"2"});
+    let error = machine
+        .restore(&serde_json::to_vec(&snapshot).unwrap())
+        .unwrap_err();
+    assert!(error.to_string().contains("duplicate heap address"));
+}
+
+#[test]
+fn execution_counts_and_configuration_status_have_separate_meanings() {
+    let core = LeanCore::bundled().unwrap();
+    let p = core
+        .load_test_program(include_bytes!("fixtures/increment.json"))
+        .unwrap();
+    let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+    let initial = machine.initialize(&[Value::U64(3)], &Heap::new()).unwrap();
+    for (budget, steps, status) in [
+        (0, 0, ExecutionStatus::Running),
+        (3, 3, ExecutionStatus::Running),
+        (4, 4, ExecutionStatus::Halted),
+        (8, 4, ExecutionStatus::Halted),
+    ] {
+        let outcome = machine.advance(&initial, budget).unwrap();
+        assert_eq!(outcome.steps, steps);
+        assert_eq!(outcome.configuration.execution_status().unwrap(), status);
+        let restored = machine
+            .restore(&outcome.configuration.export().unwrap())
+            .unwrap();
+        assert_eq!(restored.execution_status().unwrap(), status);
+        if steps == 0 {
+            assert_eq!(
+                outcome.configuration.export().unwrap(),
+                initial.export().unwrap()
+            );
+        }
+        if status == ExecutionStatus::Halted {
+            let stopped = machine.step(&outcome.configuration).unwrap();
+            assert_eq!(stopped.steps, 0);
+            assert!(
+                !machine
+                    .check_transition(&outcome.configuration, &stopped.configuration)
+                    .unwrap()
+            );
+        }
+    }
+    // A one-step budget can land directly in a blocked or faulted state. Neither
+    // is a step limit or a successful return, even when the budget is exhausted.
+    for (next_control, status) in [
+        (
+            json!({"kind":"barrier","args":"0"}),
+            ExecutionStatus::Blocked,
+        ),
+        (
+            json!({"kind":"assign","args":["x",{"kind":"div","args":[
+                {"kind":"lit","args":{"kind":"u64","args":"1"}},
+                {"kind":"lit","args":{"kind":"u64","args":"0"}}
+            ]}]}),
+            ExecutionStatus::Faulted,
+        ),
+    ] {
+        let body = if status == ExecutionStatus::Blocked {
+            json!({"kind":"seq","args":[{"kind":"skip"}, next_control]})
+        } else {
+            next_control
+        };
+        let p = core.load_test_program(&content(json!([]), body)).unwrap();
+        let machine = core.machine(ProgramUse::AllowUnverified(&p)).unwrap();
+        let initial = machine.initialize(&[], &Heap::new()).unwrap();
+        let budget = if status == ExecutionStatus::Blocked {
+            3
+        } else {
+            1
+        };
+        let outcome = machine.advance(&initial, budget).unwrap();
+        assert_eq!(outcome.steps, budget);
+        assert_eq!(outcome.configuration.execution_status().unwrap(), status);
+        assert_eq!(outcome.configuration.returned_output().unwrap(), None);
+        let stopped = machine.advance(&outcome.configuration, 10).unwrap();
+        assert_eq!(stopped.steps, 0);
+        assert_eq!(
+            stopped.configuration.export().unwrap(),
+            outcome.configuration.export().unwrap()
+        );
+        assert!(
+            !machine
+                .check_transition(&outcome.configuration, &stopped.configuration)
+                .unwrap()
+        );
+    }
 }

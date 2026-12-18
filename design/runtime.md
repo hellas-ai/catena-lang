@@ -4,6 +4,18 @@ Models are defined in Lean and lowered to CUDA/HIP. The runtime manages device
 allocations and invokes generated entry points. Calls are synchronous.
 See [Building programs and certificates](programs.md) for program structure and proofs.
 
+## Lean boundary
+
+Lean owns syntax, execution rules, ABI validation, canonical snapshots, certificate
+admission, and code generation. Its FFI returns language results and verification
+facts. The Rust `catena-lean-core` wrapper caches backend metadata and packages
+receipts, snapshots, and generated modules for callers.
+
+The wrapper implements `step()` through Lean's bounded execution with a budget of
+one. Output validation sends scalars and buffer lengths; Lean checks their ABI
+meaning. Rust sets the output byte limit, which Lean enforces before extraction.
+Rust transports language values but does not interpret syntax or certificates.
+
 ## Loaded modules and allocations
 
 `Runtime` loads the GPU API and manages a device independently of programs.

@@ -13,13 +13,13 @@ pub use backend::{
     BackendRegistration, Capability, CoreBackend, CoreDescription, ExecutionProfile, VerifyRequest,
 };
 pub use codegen::GeneratedModule;
-pub use configuration::{Configuration, ConfigurationData};
+pub use configuration::{Configuration, ConfigurationData, ExecutionStatus};
 pub use json::{parse_json, validate_json_depth};
-pub use machine::{Machine, StepOutcome, StepStatus};
+pub use machine::{ExecutionOutcome, Machine};
 pub use memory::{Address, Heap, MemorySpace};
 pub use program::{Program, ProgramData, ProgramUse, VerifiedProgram};
 pub use structure::{Node, Scalar, StructuralView, Structure};
-pub use value::{Grid, Mem, Natural, Value};
+pub use value::{Grid, Mem, Natural, OutputData, OutputValue, Value};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// Shared byte limit for exported content consumed or produced by adapters.

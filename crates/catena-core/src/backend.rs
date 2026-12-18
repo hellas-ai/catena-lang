@@ -36,6 +36,10 @@ pub enum Capability {
     Step,
     Advance,
     CheckTransition,
+    ExecutionStatus,
+    CanonicalStructure,
+    ReturnedOutput,
+    ValidateOutputShape,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

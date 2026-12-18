@@ -209,6 +209,30 @@ impl Value {
         }
     }
 }
+/// Download actual native outputs into the portable representation used for
+/// result commitments. Preserves scalar bits and buffer order, excluding device
+/// pointers and allocation identities. Does not execute a reference program.
+pub fn download_output(values: &[Value]) -> Result<catena_core::OutputData> {
+    use catena_core::{OutputData, OutputValue, Value as V};
+    Ok(OutputData(
+        values
+            .iter()
+            .map(|value| {
+                Ok(match value {
+                    Value::Mem(memory) => OutputValue::Buffer(memory.download()?),
+                    Value::Bool(v) => OutputValue::Scalar(V::Bool(*v)),
+                    Value::U8(v) => OutputValue::Scalar(V::U8(*v)),
+                    Value::U16(v) => OutputValue::Scalar(V::U16(*v)),
+                    Value::U32(v) => OutputValue::Scalar(V::U32(*v)),
+                    Value::U64(v) => OutputValue::Scalar(V::U64(*v)),
+                    Value::F32(v) => OutputValue::Scalar(V::F32(*v)),
+                    Value::Bf16(v) => OutputValue::Scalar(V::Bf16(*v)),
+                })
+            })
+            .collect::<Result<_>>()?,
+    ))
+}
+
 /// A GPU context and allocation registry, independent of loaded programs.
 /// Dropping Runtime does not invalidate owned memory or loaded modules.
 pub struct Runtime {

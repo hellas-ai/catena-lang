@@ -575,3 +575,23 @@ fn partial_transfers_preserve_other_bytes_and_reject_overflow() {
     empty.upload_range(0, &[]).unwrap();
     assert!(empty.download().unwrap().is_empty());
 }
+
+#[test]
+fn portable_outputs_download_contents_and_exclude_allocation_identity() {
+    use catena_core::{OutputData, OutputValue, Value as V};
+    let fixture = Fixture::new(Dialect::Cuda);
+    let runtime = fixture.runtime();
+    let a = runtime.upload(&[1, 2, 255]).unwrap();
+    let b = runtime.upload(&[1, 2, 255]).unwrap();
+    assert_ne!(a.identity(), b.identity());
+    let first = catena_runtime::download_output(&[Value::F32(0x7fc00001), Value::Mem(a)]).unwrap();
+    let second = catena_runtime::download_output(&[Value::F32(0x7fc00001), Value::Mem(b)]).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(
+        first,
+        OutputData(vec![
+            OutputValue::Scalar(V::F32(0x7fc00001)),
+            OutputValue::Buffer(vec![1, 2, 255])
+        ])
+    );
+}

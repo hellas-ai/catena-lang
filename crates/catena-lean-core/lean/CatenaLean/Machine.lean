@@ -8,7 +8,7 @@ abbrev Local := Execution.Local
 abbrev Control := Execution.Control
 abbrev Configuration := Execution.Configuration
 
-/-- The API delegates directly to the canonical DSL execution semantics. -/
+/-- Canonical DSL transition. -/
 abbrev step := Execution.step
 
 def «initialize» (p : Execution.Program) (values : List Value) (heap : Cells) : Except String Configuration := do
@@ -27,17 +27,58 @@ def «initialize» (p : Execution.Program) (values : List Value) (heap : Cells) 
   unless heap.length == buffers.foldl (fun n b => n + b.byteLength) 0 do throw "incomplete ABI heap"
   return p.initialize values heap
 
-/-- Iteration uses exactly the canonical step; observations are not transitions. -/
-def advance (c : Configuration) (fuel : Nat) : Except String (String × Configuration × Nat) := do
+inductive OutputShape where
+  | scalar : Value → OutputShape
+  | buffer : Nat → OutputShape
+
+inductive OutputValue where
+  | scalar : Value → OutputValue
+  | buffer : List (BitVec 8) → OutputValue
+
+private def outputType : OutputShape → Except String ValueType
+  | .scalar v => do
+    unless v.type.isABI && v.type != .mem do throw "expected an ABI scalar"
+    return v.type
+  | .buffer length => do
+    unless length < 2^64 do throw "mem extent exceeds ABI bounds"
+    return .mem
+
+def validateOutputShape (p : Execution.Program) (outputs : List OutputShape) : Except String Unit := do
+  let some types := p.outputs | throw "missing output signature"
+  unless (← outputs.mapM outputType) == types do throw "output signature mismatch"
+
+/-- Extract owned ABI outputs, enforcing the caller's byte limit before allocation. -/
+def returnedOutput (p : Execution.Program) (c : Configuration) (maxBytes : Nat) :
+    Except String (Option (List OutputValue)) := do
+  let .returned values := c.control | return none
+  validateOutputShape p (values.map fun v => match v with
+    | .mem b => .buffer b.byteLength
+    | _ => .scalar v)
+  let buffers := values.filterMap fun v => match v with | .mem b => some b | _ => none
+  unless (buffers.map (·.memory)).Nodup do throw "aliased owned outputs"
+  let byteCount := buffers.foldl (fun n b => n + b.byteLength) 0
+  unless byteCount ≤ maxBytes && byteCount ≤ c.heap.length do throw "output size limit exceeded"
+  let outputs ← values.mapM fun v => do
+    match v with
+    | .mem b =>
+      let bytes ← (List.range b.byteLength).mapM fun i => do
+        let a : Address := ⟨.global, b.memory, BitVec.ofNat 64 i, 0⟩
+        let some byte := Execution.read c.heap a | throw "missing output byte"
+        return byte
+      return OutputValue.buffer bytes
+    | _ => return OutputValue.scalar v
+  return some outputs
+
+/-- Bounded canonical execution, counting actual transitions. -/
+def advance (c : Configuration) (fuel : Nat) : Except String (Option String × Configuration × Nat) := do
   let mut current := c
   let mut count := 0
   for _ in [:fuel] do
     let (status, next) ← step current
-    if status != "advanced" then return (status, next, count)
+    if status != "advanced" then return (some status, next, count)
     current := next
     count := count + 1
-  let status := current.control.terminal.getD "step_limit_reached"
-  return (status, current, count)
+  return (current.control.terminal, current, count)
 
 /-- Compare finite maps independently of entry order. The first occurrence wins. -/
 private def sameMap [BEq α] [BEq β] (xs ys : List (α × β)) : Bool :=
@@ -45,7 +86,7 @@ private def sameMap [BEq α] [BEq β] (xs ys : List (α × β)) : Bool :=
   ys.all (fun (k, _) => xs.lookup k == ys.lookup k)
 
 private def sameLocal (a b : Local) : Bool :=
-  sameMap a.store.reverse b.store.reverse && sameMap a.memories b.memories &&
+  sameMap a.store b.store && sameMap a.memories b.memories &&
     decide (a.context = b.context)
 
 private def sameCells (a b : List Address) : Bool :=
@@ -69,9 +110,9 @@ private partial def sameControl (a b : Control) : Bool :=
   | _, _ => false
 
 def sameConfiguration (a b : Configuration) : Bool :=
-  sameControl a.control b.control && sameMap a.heap.reverse b.heap.reverse
+  sameControl a.control b.control && sameMap a.heap b.heap
 
-/-- Transition validation uses the same canonical step as execution. -/
+/-- Check exactly one canonical transition. -/
 def checkTransition (before after : Configuration) : Except String Bool := do
   let (status, next) ← step before
   return status == "advanced" && sameConfiguration next after

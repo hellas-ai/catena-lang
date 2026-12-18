@@ -398,10 +398,12 @@ fn run_child_loop(mut reader: impl Read, mut writer: impl io::Write) -> Result<(
         }
     };
     let ipc = IpcTransport::from_runtime(&runtime);
+    // Generated code runs here and frees its arguments itself.
+    ipc.stop_reusing_exports();
     write_response(&mut writer, &Response::Initialized(Ok(())))?;
 
     let mut artifacts: Vec<Option<RuntimeArtifact>> = Vec::new();
-    let mut pending_outputs = Vec::new();
+    let mut outputs = ChildOutputs::default();
     while let Some(request) = read_request(&mut reader)? {
         match request {
             Request::Initialize { .. } => return Err(ChildMainError::AlreadyInitialized),
@@ -423,7 +425,7 @@ fn run_child_loop(mut reader: impl Read, mut writer: impl io::Write) -> Result<(
                 }
             }
             Request::ReleaseOutputs => {
-                pending_outputs.clear();
+                outputs.release();
                 write_response(&mut writer, &Response::OutputsReleased)?;
             }
             Request::Execute {
@@ -432,16 +434,11 @@ fn run_child_loop(mut reader: impl Read, mut writer: impl io::Write) -> Result<(
                 buffers,
                 args,
             } => {
-                let response = if pending_outputs.is_empty() {
+                let response = if !outputs.is_pending() {
                     match artifacts.get(artifact).and_then(Option::as_ref) {
-                        Some(artifact) => execute_in_child(
-                            &ipc,
-                            artifact,
-                            &name,
-                            buffers,
-                            args,
-                            &mut pending_outputs,
-                        ),
+                        Some(artifact) => {
+                            execute_in_child(&ipc, artifact, &name, buffers, args, &mut outputs)
+                        }
                         None => Response::Executed(Err(RemoteExecError::UnknownArtifact)),
                     }
                 } else {
@@ -464,7 +461,7 @@ fn execute_in_child(
     name: &str,
     buffers: Vec<WireIpcBuffer>,
     wire_args: Vec<WireValue>,
-    pending_outputs: &mut Vec<MemOwn>,
+    outputs: &mut ChildOutputs,
 ) -> Response {
     let imported = match import_ipc_buffers(ipc, buffers) {
         Ok(imported) => imported,
@@ -513,10 +510,10 @@ fn execute_in_child(
     if let Err(error) = ipc.synchronize() {
         return Response::Executed(Err(RemoteExecError::Memory(error.to_string())));
     }
-    match encode_child_outputs(ipc, values, pending_outputs) {
+    match encode_child_outputs(ipc, values, outputs) {
         Ok(execution) => Response::Executed(Ok(execution)),
         Err(error) => {
-            pending_outputs.clear();
+            outputs.release();
             Response::Executed(Err(error))
         }
     }
@@ -547,12 +544,100 @@ fn import_ipc_buffers(
         .collect()
 }
 
+/// Owned outputs of the last call, kept until the parent has copied them.
+#[derive(Debug, Default)]
+struct ChildOutputs {
+    /// CUDA: the exported outputs themselves.
+    pending: Vec<MemOwn>,
+    /// HIP: one reused export that holds copies of the outputs; see
+    /// [`IpcTransport::stages_outputs`].
+    staging: Option<MemOwn>,
+    staged: bool,
+}
+
+impl ChildOutputs {
+    fn is_pending(&self) -> bool {
+        self.staged || !self.pending.is_empty()
+    }
+
+    fn release(&mut self) {
+        self.pending.clear();
+        self.staged = false;
+    }
+
+    /// Copies owned outputs into the staging allocation and frees them unexported.
+    fn stage(
+        &mut self,
+        ipc: &IpcTransport,
+        values: Vec<Value<'static>>,
+    ) -> Result<WireExecution, MemError> {
+        const ALIGN: u64 = 256;
+        let mut end = 0_u64;
+        let offsets: Vec<u64> = values
+            .iter()
+            .map(|value| match value {
+                Value::MemOwn(memory) => {
+                    let offset = end.next_multiple_of(ALIGN);
+                    end = offset + memory.byte_len();
+                    offset
+                }
+                _ => 0,
+            })
+            .collect();
+        let capacity = self.staging.as_ref().map_or(0, MemOwn::byte_len);
+        if end > capacity {
+            // The old staging allocation is exported, so freeing it retains it.
+            self.staging = None;
+            self.staging = Some(ipc.allocate(end.max(capacity.saturating_mul(2)))?);
+        }
+        let exported = match (&self.staging, end) {
+            (Some(staging), 1..) => ipc.export_view(staging.as_ref())?,
+            _ => ipc::ExportedIpcView::empty(),
+        };
+        let mut buffers = Vec::new();
+        let mut wire_values = Vec::with_capacity(values.len());
+        for (value, offset) in values.into_iter().zip(offsets) {
+            let wire = match value {
+                Value::Bool(value) => WireValue::Bool(value),
+                Value::U16(value) => WireValue::U16(value),
+                Value::U32(value) => WireValue::U32(value),
+                Value::U64(value) => WireValue::U64(value),
+                Value::F32(value) => WireValue::F32(value),
+                Value::MemOwn(memory) => {
+                    if let Some(staging) = &self.staging {
+                        ipc.copy_into(staging, offset, &memory)?;
+                    }
+                    WireValue::MemOwn {
+                        buffer: intern_buffer(&mut buffers, encode_ipc_buffer(exported)),
+                        view_offset: exported.view_offset() + offset,
+                        byte_len: memory.byte_len(),
+                    }
+                }
+                Value::MemRef(_) => unreachable!("Runtime rejects borrowed memory outputs"),
+            };
+            wire_values.push(wire);
+        }
+        ipc.synchronize()?;
+        self.staged = true;
+        Ok(WireExecution {
+            buffers,
+            values: wire_values,
+        })
+    }
+}
+
 /// Exports owned outputs and retains them until the parent confirms it has copied them.
 fn encode_child_outputs(
     ipc: &IpcTransport,
     values: Vec<Value<'static>>,
-    pending_outputs: &mut Vec<MemOwn>,
+    outputs: &mut ChildOutputs,
 ) -> Result<WireExecution, RemoteExecError> {
+    if ipc.stages_outputs() {
+        return outputs
+            .stage(ipc, values)
+            .map_err(|error| RemoteExecError::Memory(error.to_string()));
+    }
+    let pending_outputs = &mut outputs.pending;
     let mut buffers = Vec::new();
     let mut wire_values = Vec::with_capacity(values.len());
     for value in values {

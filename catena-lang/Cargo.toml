@@ -49,3 +49,9 @@ name = "safe_runtime_owned_state"
 path = "tests/safe_runtime_owned_state.rs"
 harness = false
 required-features = ["runtime-tests"]
+
+[[test]]
+name = "safe_runtime_ipc_retention"
+path = "tests/safe_runtime_ipc_retention.rs"
+harness = false
+required-features = ["runtime-tests"]

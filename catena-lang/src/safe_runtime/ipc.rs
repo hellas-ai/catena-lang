@@ -44,7 +44,7 @@ pub(super) struct ExportedIpcView {
 }
 
 impl ExportedIpcView {
-    fn empty() -> Self {
+    pub(super) fn empty() -> Self {
         Self {
             handle: None,
             allocation_byte_len: 0,
@@ -96,6 +96,46 @@ impl IpcTransport {
         self.gpu.synchronize()
     }
 
+    /// Whether owned outputs go through one reused staging allocation.
+    ///
+    /// HIP cannot free an exported allocation (see `GpuApi::free`), and
+    /// generated code allocates every output afresh.
+    pub(super) fn stages_outputs(&self) -> bool {
+        self.dialect() == GpuDialect::Hip
+    }
+
+    /// See `GpuApi::stop_reusing_exports`.
+    pub(super) fn stop_reusing_exports(&self) {
+        self.gpu.stop_reusing_exports();
+    }
+
+    pub(super) fn allocate(&self, byte_len: u64) -> Result<MemOwn, MemError> {
+        let len = usize::try_from(byte_len).map_err(|_| MemError::LengthTooLarge { byte_len })?;
+        let data = self.gpu.allocate(len)?;
+        // SAFETY: `data` was just allocated by this same GPU API.
+        Ok(unsafe { MemOwn::from_raw_parts_with_gpu(data, byte_len, self.gpu.clone()) })
+    }
+
+    /// Copies all of `source` into `destination` at `offset`.
+    pub(super) fn copy_into(
+        &self,
+        destination: &MemOwn,
+        offset: u64,
+        source: &MemOwn,
+    ) -> Result<(), MemError> {
+        let byte_len = source.byte_len();
+        assert!(offset + byte_len <= destination.byte_len());
+        let len = usize::try_from(byte_len).map_err(|_| MemError::LengthTooLarge { byte_len })?;
+        if len == 0 {
+            return Ok(());
+        }
+        let offset =
+            usize::try_from(offset).map_err(|_| MemError::LengthTooLarge { byte_len: offset })?;
+        let target = unsafe { destination.as_ptr().cast::<u8>().add(offset) };
+        self.gpu
+            .copy_device_to_device(target.cast(), source.as_ptr().cast_const(), len)
+    }
+
     /// Exports a view while its owning process keeps the allocation alive.
     pub(super) fn export_view(&self, memory: MemRef<'_>) -> Result<ExportedIpcView, MemError> {
         debug_assert_eq!(memory.dialect(), self.dialect());
@@ -105,7 +145,7 @@ impl IpcTransport {
 
         let (base, allocation_byte_len) = self.gpu.address_range(memory.as_ptr().cast_const())?;
         let view_offset = memory.as_ptr() as usize - base as usize;
-        let handle = self.gpu.ipc_get_mem_handle(base)?;
+        let handle = self.gpu.ipc_get_mem_handle(base, allocation_byte_len)?;
         Ok(ExportedIpcView {
             handle: Some(IpcMemoryHandle::from_bytes(handle.bytes)),
             allocation_byte_len: allocation_byte_len as u64,

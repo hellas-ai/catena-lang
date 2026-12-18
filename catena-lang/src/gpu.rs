@@ -1,8 +1,9 @@
 use std::{
+    collections::HashMap,
     env,
     ffi::{CStr, CString, c_int, c_uint, c_void},
     path::PathBuf,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 use libloading::{Library, Symbol};
@@ -30,6 +31,55 @@ pub(crate) struct GpuApi {
     dialect: GpuDialect,
     runtime_library: Library,
     cuda_driver_library: Option<Library>,
+    /// HIP only. See [`ExportedAllocations`].
+    exported: Option<Mutex<ExportedAllocations>>,
+}
+
+/// Allocations this process has exported through HIP IPC.
+///
+/// ROCm (seen on 7.2.x) cannot release an allocation once it has exported it.
+/// `hipIpcGetMemHandle` imports the allocation's own dma-buf through libdrm and
+/// keeps that buffer object handle, and `hipFree` never releases it. An
+/// importer's `hipIpcCloseMemHandle` leaves its KFD registration in place
+/// too. Both processes keep the pages (GTT on APUs) until they exit, so
+/// freeing an exported allocation leaks it. Exported allocations are instead
+/// kept here when their owner releases them and handed out again by
+/// [`GpuApi::allocate`], which bounds what is pinned by the most exported
+/// memory ever live at once.
+#[derive(Debug)]
+struct ExportedAllocations {
+    /// Allocation byte length by base address.
+    exported: HashMap<usize, usize>,
+    /// Released exported allocations as `(base, byte_len)`.
+    released: Vec<(usize, usize)>,
+    /// See [`GpuApi::stop_reusing_exports`].
+    reuse: bool,
+}
+
+impl Default for ExportedAllocations {
+    fn default() -> Self {
+        Self {
+            exported: HashMap::new(),
+            released: Vec::new(),
+            reuse: true,
+        }
+    }
+}
+
+impl ExportedAllocations {
+    /// The smallest released allocation that holds `byte_len` bytes.
+    fn take(&mut self, byte_len: usize) -> Option<*mut c_void> {
+        if !self.reuse {
+            return None;
+        }
+        let (index, _) = self
+            .released
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, len))| *len >= byte_len)
+            .min_by_key(|(_, (_, len))| *len)?;
+        Some(self.released.swap_remove(index).0 as *mut c_void)
+    }
 }
 
 impl GpuApi {
@@ -68,6 +118,7 @@ impl GpuApi {
             dialect,
             runtime_library,
             cuda_driver_library,
+            exported: (dialect == GpuDialect::Hip).then(Mutex::default),
         })
     }
 
@@ -78,6 +129,12 @@ impl GpuApi {
     pub(crate) fn allocate(&self, byte_len: usize) -> Result<*mut c_void, MemError> {
         if byte_len == 0 {
             return Ok(std::ptr::null_mut());
+        }
+        if let Some(data) = self
+            .exported()
+            .and_then(|mut exported| exported.take(byte_len))
+        {
+            return Ok(data);
         }
 
         let mut data = std::ptr::null_mut();
@@ -146,6 +203,15 @@ impl GpuApi {
         if data.is_null() {
             return Ok(());
         }
+        if let Some(mut exported) = self.exported()
+            && let Some(&byte_len) = exported.exported.get(&(data as usize))
+        {
+            // hipFree would wait for pending work on the allocation; do the same
+            // before it can be handed out again.
+            self.synchronize()?;
+            exported.released.push((data as usize, byte_len));
+            return Ok(());
+        }
         let symbol = self.symbol("hipFree", "cudaFree");
         let function: Symbol<'_, unsafe extern "C" fn(*mut c_void) -> c_int> =
             unsafe { self.load_symbol(symbol)? };
@@ -187,9 +253,11 @@ impl GpuApi {
         }
     }
 
+    /// Export the allocation at base address `data` of `byte_len` bytes.
     pub(crate) fn ipc_get_mem_handle(
         &self,
         data: *mut c_void,
+        byte_len: usize,
     ) -> Result<RawIpcMemHandle, MemError> {
         let mut handle = RawIpcMemHandle {
             bytes: [0; IPC_HANDLE_BYTES],
@@ -197,6 +265,10 @@ impl GpuApi {
         let symbol = self.symbol("hipIpcGetMemHandle", "cudaIpcGetMemHandle");
         let function: Symbol<'_, unsafe extern "C" fn(*mut RawIpcMemHandle, *mut c_void) -> c_int> =
             unsafe { self.load_symbol(symbol)? };
+        if let Some(mut exported) = self.exported() {
+            // Recorded first: a failed export may already have pinned it.
+            exported.exported.insert(data as usize, byte_len);
+        }
         self.check("export IPC memory handle", unsafe {
             function(&mut handle, data)
         })?;
@@ -273,6 +345,23 @@ impl GpuApi {
             .filter(|arch| !arch.is_empty())
             .ok_or(MemError::UnknownDeviceArchitecture)?;
         Ok(name.to_owned())
+    }
+
+    /// Keep released exports without handing them out again.
+    ///
+    /// For processes that run generated code: it frees the memory it is given
+    /// with `hipFree` directly, so a reused export could be freed behind this
+    /// API's back and its address reallocated with another length.
+    pub(crate) fn stop_reusing_exports(&self) {
+        if let Some(mut exported) = self.exported() {
+            exported.reuse = false;
+        }
+    }
+
+    fn exported(&self) -> Option<std::sync::MutexGuard<'_, ExportedAllocations>> {
+        self.exported
+            .as_ref()
+            .map(|exported| exported.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(crate) fn synchronize(&self) -> Result<(), MemError> {

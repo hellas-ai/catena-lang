@@ -35,6 +35,8 @@ pub enum MemError {
         operation: &'static str,
         status: c_int,
     },
+    #[error("HIP reported no architecture name for the current device")]
+    UnknownDeviceArchitecture,
     #[error("device memory length {byte_len} cannot be represented on this platform")]
     LengthTooLarge { byte_len: u64 },
     #[error("memory length {byte_len} is not a whole number of {element_size}-byte elements")]

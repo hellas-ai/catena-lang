@@ -29,8 +29,8 @@ use self::{
     },
 };
 use crate::runtime::{
-    Artifact as RuntimeArtifact, ExecError, GpuDialect, MemError, MemOwn, Runtime, RuntimeModule,
-    Value,
+    Artifact as RuntimeArtifact, ExecError, GpuDialect, MemError, MemOwn, NativeConfig, Runtime,
+    RuntimeModule, Value,
 };
 
 const CHILD_MODE_ENV: &str = "CATENA_SAFE_RUNTIME_CHILD";
@@ -144,13 +144,22 @@ impl SafeRuntime {
 
     /// Load a rendered runtime module into an isolated child process.
     pub fn load(&mut self, module: RuntimeModule) -> Result<Artifact, SafeInitError> {
+        self.load_with_native(module, NativeConfig::from_env())
+    }
+
+    /// Send the native module policy to the worker along with the module.
+    pub fn load_with_native(
+        &mut self,
+        module: RuntimeModule,
+        native: NativeConfig,
+    ) -> Result<Artifact, SafeInitError> {
         let mut worker = self
             .session
             .worker
             .lock()
             .map_err(|_| SafeInitError::Transport("worker lock was poisoned".to_string()))?;
         worker
-            .send(&Request::LoadModule { module })
+            .send(&Request::LoadModule { module, native })
             .map_err(map_init_worker_error)?;
 
         match worker.receive().map_err(map_init_worker_error)? {
@@ -396,9 +405,9 @@ fn run_child_loop(mut reader: impl Read, mut writer: impl io::Write) -> Result<(
     while let Some(request) = read_request(&mut reader)? {
         match request {
             Request::Initialize { .. } => return Err(ChildMainError::AlreadyInitialized),
-            Request::LoadModule { module } => {
+            Request::LoadModule { module, native } => {
                 let result = runtime
-                    .load(module)
+                    .load_with_native(module, &native)
                     .map(|artifact| {
                         let id = artifacts.len();
                         artifacts.push(Some(artifact));
